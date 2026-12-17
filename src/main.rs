@@ -7,7 +7,7 @@ use camera::Camera;
 use mesh::Mesh;
 use reload::Reload;
 use renderer::Renderer;
-use rune::{App, AppSpec, Cx, El, Key, el};
+use rune::{App, AppSpec, Chrome, Cx, El, Key, el};
 use std::{env, path::PathBuf, process::ExitCode};
 
 #[derive(Default)]
@@ -64,7 +64,10 @@ fn main() -> ExitCode {
         }
         false
     });
-    let app = App::new(spec).args([]);
+    let app = App::new(spec).args([]).chrome(Chrome {
+        full_size_content: false,
+        ..Chrome::default()
+    });
     let handle = app.handle();
     let name = path.display().to_string();
     let (_watcher, mesh) = match Reload::start(path.clone(), move |result| {

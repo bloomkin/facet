@@ -87,6 +87,9 @@ impl Compositor<Viewer> for Renderer {
         pass.set_bind_group(0, &scene.bindings, &[]);
         pass.set_vertex_buffer(0, scene.vertices.slice(..));
         pass.draw(0..mesh.vertices.len() as u32, 0..1);
+        drop(pass);
+        frame.prepare_ui();
+        frame.ui.draw_over(frame.encoder, frame.target);
     }
 }
 

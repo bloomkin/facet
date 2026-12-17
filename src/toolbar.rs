@@ -44,7 +44,7 @@ impl Action {
         let open = viewer.toolbar.panel.take();
         match self {
             Self::Fit => viewer.camera.fit(),
-            Self::Projection => viewer.camera.orthographic = !viewer.camera.orthographic,
+            Self::Projection => viewer.camera.toggle_projection(),
             Self::Grid => viewer.display.grid = !viewer.display.grid,
             Self::Axes => viewer.display.axes = !viewer.display.axes,
             Self::Mode(mode) => viewer.display.mode = mode,
@@ -233,7 +233,7 @@ pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
             Panel::Colors => (&icons::PALETTE, colors(&t, viewer)),
             Panel::Info => (
                 &icons::INFO,
-                information(&t, viewer.document.as_ref().unwrap().info),
+                information(&t, viewer.document.as_ref().unwrap().mesh.info),
             ),
         };
         overlay = overlay.child(

@@ -11,6 +11,11 @@ const REVEAL_SIZE: f32 = SIZE + INSET + 36.0;
 const FADE: Curve = Curve::tween(0.16, Easing::EASE_IN_OUT);
 const HALF_EDGE: f32 = 33.0;
 
+pub fn contains(point: Vec2, window: Vec2) -> bool {
+    let local = point - Vec2::new(window.x - INSET - SIZE, INSET);
+    local.min_element() >= 0.0 && local.max_element() <= SIZE
+}
+
 fn project(camera: &Camera, p: Vec3) -> Vec2 {
     Vec2::splat(SIZE / 2.0) + Vec2::new(camera.right().dot(p), -camera.up().dot(p)) * HALF_EDGE
 }
@@ -143,9 +148,13 @@ pub fn view(viewer: &Viewer, dark: bool) -> El {
             }
             drag.data = 1.0;
             let [x, y] = drag.data_xy();
+            let was_ortho = viewer.camera.orthographic;
             viewer
                 .camera
                 .orbit((drag.dx - x) / (SIZE * 2.0), (drag.dy - y) / (SIZE * 2.0));
+            if was_ortho != viewer.camera.orthographic {
+                crate::macos::refresh(viewer);
+            }
             drag.set_data_xy([drag.dx, drag.dy]);
             viewer.cube_hover = None;
         });

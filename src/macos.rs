@@ -24,6 +24,8 @@ pub fn configure(mut app: App<Viewer>, viewer: &Viewer) -> App<Viewer> {
             // Each window owns its Rune menu, but AppKit shares one recent document list.
             if focused {
                 refresh(viewer);
+            } else {
+                viewer.navigation.clear_pointer();
             }
         })
 }
@@ -101,6 +103,20 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
             Action::Axes => item.checked(viewer.display.axes),
             Action::Panel(panel) => item.checked(viewer.toolbar.panel == Some(panel)),
         });
+        if matches!(action, Action::Fit) {
+            items.push(
+                MenuItem::new("Zoom to Face", |viewer, tx| {
+                    if crate::navigation::align_last(viewer) {
+                        tx.instant();
+                        refresh(viewer);
+                    }
+                })
+                .menu("View")
+                .enabled(enabled)
+                .key_equivalent("space".parse().unwrap())
+                .keys_first(),
+            );
+        }
         if matches!(action, Action::Panel(Panel::Views)) {
             for (index, (view, label)) in View::STANDARD.into_iter().enumerate() {
                 items.push(

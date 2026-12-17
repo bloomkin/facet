@@ -15,8 +15,8 @@ const DEPTH: gpu::TextureFormat = gpu::TextureFormat::Depth32Float;
 
 #[derive(Default)]
 pub struct Renderer {
-    mesh: Option<Mesh>,
     scene: Option<Scene>,
+    revision: u64,
 }
 
 impl Compositor<Viewer> for Renderer {
@@ -32,19 +32,26 @@ impl Compositor<Viewer> for Renderer {
         {
             self.release_gpu();
         }
-        if let Some(doc) = &mut frame.rt.state.document
-            && let Some(mesh) = doc.pending_mesh.take()
-        {
-            if let Some(scene) = &mut self.scene {
-                scene.vertices = vertex_buffer(frame.device, &mesh);
-                scene.edges = None;
+        if frame.rt.state.camera.animating() {
+            if frame.rt.reduced_motion() {
+                frame.rt.state.camera.finish_animation();
+                frame.rt.invalidate();
             }
-            self.mesh = Some(mesh);
+            frame.request_redraw();
         }
-        let Some(mesh) = &self.mesh else {
+        let Some(doc) = &frame.rt.state.document else {
             frame.draw_ui();
             return;
         };
+        if self.revision != doc.revision
+            && let Some(scene) = &mut self.scene
+        {
+            scene.vertices = vertex_buffer(frame.device, &doc.mesh);
+            scene.edges = None;
+        }
+        self.revision = doc.revision;
+        let mesh = &doc.mesh;
+        let vertex_count = mesh.vertices.len() as u32;
         let scene = self.scene.get_or_insert_with(|| Scene::new(frame, mesh));
         if scene.targets.size != frame.size {
             scene.targets = Targets::new(frame);
@@ -74,10 +81,11 @@ impl Compositor<Viewer> for Renderer {
         let projection = viewport * camera.view_projection(width as f32 / available);
         let uniforms = Uniforms {
             view_projection: projection.to_cols_array(),
-            eye: camera.eye().to_array(),
+            // The view direction interpolates with the projection during alignment.
+            view_origin: (camera.eye() - camera.target() * (1.0 - camera.perspective())).to_array(),
             srgb: frame.format.is_srgb() as u32,
             back: camera.back().to_array(),
-            orthographic: camera.orthographic as u32,
+            perspective: camera.perspective(),
             model: display.model.unwrap_or_default(),
             override_color: display.model.is_some() as u32,
             ink: if wire && !light {
@@ -137,7 +145,7 @@ impl Compositor<Viewer> for Renderer {
         pass.set_vertex_buffer(0, scene.vertices.slice(..));
         if !wire {
             pass.set_pipeline(&scene.solid);
-            pass.draw(0..mesh.vertices.len() as u32, 0..1);
+            pass.draw(0..vertex_count, 0..1);
         }
         if display.mode != Mode::Solid
             && let Some(edges) = &scene.edges
@@ -157,10 +165,10 @@ impl Compositor<Viewer> for Renderer {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniforms {
     view_projection: [f32; 16],
-    eye: [f32; 3],
+    view_origin: [f32; 3],
     srgb: u32,
     back: [f32; 3],
-    orthographic: u32,
+    perspective: f32,
     model: [f32; 3],
     override_color: u32,
     ink: [f32; 3],

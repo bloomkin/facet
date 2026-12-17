@@ -2,13 +2,14 @@ mod camera;
 mod cube;
 mod macos;
 mod mesh;
+mod navigation;
 mod reload;
 mod renderer;
 mod step;
 mod toolbar;
 
 use camera::{Camera, View};
-use mesh::{Mesh, MeshInfo};
+use mesh::Mesh;
 use reload::Reload;
 use renderer::Renderer;
 use rune::{App, AppHandle, AppSpec, Chrome, Cx, El, Key, Tx, WindowSpec, el};
@@ -17,6 +18,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -40,6 +42,7 @@ struct Display {
 struct Viewer {
     handle: AppHandle<Viewer>,
     camera: Camera,
+    navigation: navigation::State,
     display: Display,
     toolbar: toolbar::State,
     cube_hover: Option<glam::Vec3>,
@@ -49,8 +52,8 @@ struct Viewer {
 
 struct Document {
     path: PathBuf,
-    info: MeshInfo,
-    pending_mesh: Option<Mesh>,
+    mesh: Mesh,
+    revision: u64,
     _watcher: Option<Reload>,
 }
 
@@ -64,8 +67,9 @@ impl Document {
                 };
                 match result {
                     Ok(mesh) => {
-                        doc.info = mesh.info;
-                        doc.pending_mesh = Some(mesh);
+                        doc.mesh = mesh;
+                        doc.revision += 1;
+                        viewer.navigation = navigation::State::default();
                         tx.set_title(doc.title());
                     }
                     Err(error) => {
@@ -80,8 +84,8 @@ impl Document {
         })?;
         Ok(Self {
             path,
-            info: mesh.info,
-            pending_mesh: Some(mesh),
+            mesh,
+            revision: 0,
             _watcher: watcher,
         })
     }
@@ -117,43 +121,8 @@ fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
     if viewer.document.is_none() {
         return root;
     }
-    root.child(viewport(cx).child(cube::view(viewer, cx.system_dark())))
+    root.child(navigation::viewport(cx).child(cube::view(viewer, cx.system_dark())))
         .child(toolbar::view(viewer, cx))
-}
-
-fn viewport(cx: &Cx<Viewer>) -> El {
-    let (width, height) = cx.window_size();
-    let span = width.min(height - toolbar::BOTTOM_INSET).max(1.0);
-
-    el().w_full()
-        .h_full()
-        .on_drag(move |viewer: &mut Viewer, drag, tx| {
-            tx.instant();
-            toolbar::dismiss(viewer);
-            // Rune reports cumulative travel from the start of the drag.
-            let [x, y] = drag.data_xy();
-            let dx = (drag.dx - x) / span;
-            let dy = (drag.dy - y) / span;
-            drag.set_data_xy([drag.dx, drag.dy]);
-            if drag.press_mods().shift {
-                viewer.camera.pan(dx, dy);
-            } else {
-                viewer.camera.orbit(dx, dy);
-            }
-        })
-        .on_wheel(move |viewer: &mut Viewer, wheel, _| {
-            if wheel.precise {
-                viewer.camera.pan(wheel.dx / span, wheel.dy / span);
-            } else {
-                let ticks = wheel.ticks.unwrap_or(wheel.dy / 40.0);
-                viewer.camera.zoom((ticks * 0.12).exp());
-            }
-            true
-        })
-        .on_magnify(|viewer: &mut Viewer, pinch, _| {
-            viewer.camera.zoom(1.0 + pinch.delta);
-            true
-        })
 }
 
 fn open_files(viewer: &mut Viewer, paths: &[PathBuf], tx: &mut Tx) {
@@ -181,11 +150,18 @@ fn open_files(viewer: &mut Viewer, paths: &[PathBuf], tx: &mut Tx) {
     }
 }
 
-fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
-    static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+fn viewer_app() -> App<Viewer> {
     let mut spec = AppSpec::without_init("Facet", (1024.0, 768.0), view);
     // Keep room for the compact toolbar and its tallest popover.
     spec.min_size = Some((420.0, 320.0));
+    spec.poll = Some(|viewer, _, tx| {
+        if !viewer.camera.animating() {
+            return false;
+        }
+        tx.instant();
+        viewer.camera.advance(Instant::now());
+        true
+    });
     spec.on_key = Some(|viewer, event, tx| {
         if viewer.document.is_none() || event.mods.cmd || event.mods.ctrl || event.mods.alt {
             return false;
@@ -197,10 +173,26 @@ fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
             _ => false,
         }
     });
-    let mut app = App::new(spec).chrome(Chrome {
-        full_size_content: false,
-        ..Chrome::default()
-    });
+    App::new(spec)
+        .on_key_capture(|viewer, event, tx| {
+            if event.mods != rune::Mods::NONE || !matches!(&event.key, Key::Text(s) if s == " ") {
+                return false;
+            }
+            if navigation::align(viewer) {
+                tx.instant();
+                macos::refresh(viewer);
+            }
+            true
+        })
+        .chrome(Chrome {
+            full_size_content: false,
+            ..Chrome::default()
+        })
+}
+
+fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+    let mut app = viewer_app();
     let handle = app.handle();
     let document = if let Some(path) = path {
         let doc = Document::load(path, handle.clone())?;
@@ -221,6 +213,7 @@ fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
     let viewer = Viewer {
         handle,
         camera: Camera::default(),
+        navigation: navigation::State::default(),
         display: Display::default(),
         toolbar: toolbar::State::default(),
         cube_hover: None,

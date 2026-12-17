@@ -1,9 +1,9 @@
 struct Uniforms {
     view_projection: mat4x4f,
-    eye: vec3f,
+    view_origin: vec3f,
     srgb: u32,
     back: vec3f,
-    orthographic: u32,
+    perspective: f32,
     model: vec3f,
     override_color: u32,
     ink: vec3f,
@@ -42,7 +42,7 @@ fn vertex_main(
 
 @fragment
 fn fragment_main(surface: Surface) -> @location(0) vec4f {
-    let view = select(normalize(camera.eye - surface.position), camera.back, camera.orthographic != 0u);
+    let view = normalize(camera.view_origin - camera.perspective * surface.position);
     let normal = normalize(surface.normal);
     let n = select(-normal, normal, dot(normal, view) >= 0.0);
     let albedo = select(surface.color, camera.model, camera.override_color != 0u);

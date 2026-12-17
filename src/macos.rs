@@ -52,7 +52,8 @@ pub fn configure(mut app: App<Viewer>, viewer: &Viewer) -> App<Viewer> {
 }
 
 pub fn choose_files(tx: &mut Tx) {
-    let options = FileDialogOptions::default().filter("3D Models", &["stl", "step", "stp"]);
+    let options = FileDialogOptions::default()
+        .filter("3D Models", &["stl", "step", "stp", "sldprt", "sldasm"]);
     tx.open_files(options, |viewer, result, tx| {
         let paths = result.unwrap_or_else(|error| {
             alert("Couldn’t open the file picker", &error.to_string());

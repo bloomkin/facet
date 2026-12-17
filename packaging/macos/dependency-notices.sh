@@ -43,6 +43,12 @@ cp "$rune_dir/assets/Inter-LICENSE.txt" "$resources/"
 cp "$rune_root/THIRD_PARTY_NOTICES.md" "$resources/Rune-THIRD-PARTY-NOTICES.md"
 cp "$rust_copyright" "$resources/Rust-standard-library-COPYRIGHT.html"
 
+# cargo-about skips the unpublished SolidWorks reader crates.
+reader="$(crate_dir sldw-read)/../.."
+cp "$reader/NOTICE.md" "$resources/solidworks-dll-NOTICE.md"
+cp "$reader/LICENSE.md" "$resources/solidworks-dll-LGPL-3.0.txt"
+cp "$(dirname "$rust_copyright")/licenses/GPL-3.0-or-later.txt" "$resources/"
+
 # Cadrum links OCCT statically, outside the Cargo dependency graph.
 occt="${OCCT_ROOT:-$PWD/target/occt-8_0_2_rev0-aarch64_apple_darwin}/share/doc/opencascade"
 cp "$occt/LICENSE_LGPL_21.txt" "$occt/OCCT_LGPL_EXCEPTION.txt" "$resources/"

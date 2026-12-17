@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  A lightweight STL and STEP viewer for macOS.
+  A lightweight STL, STEP and SolidWorks viewer for macOS.
 </p>
 
 ## Install
@@ -21,10 +21,11 @@ To open models from Terminal, choose **Facet → Install Command Line Tool…**.
 ## Features
 
 - **STL and STEP support** for binary and ASCII STL files, STEP solids and assemblies, including part positions and face colors.
+- **SolidWorks parts and assemblies** (`.sldprt`, `.sldasm`) use saved display geometry, colors and placements. Keep referenced parts beside the assembly. If a file has no saved geometry, open the parent assembly or export as STEP.
 - **Separate windows** for each model. Press **⌘O** to open files or drop them onto a window or the Dock icon.
 - **Mouse and trackpad controls** to inspect a model. Right-drag or swipe with two fingers to orbit around the point under the cursor. Hold **Shift** with either gesture or middle-drag to pan. Pinch or use the wheel to zoom at the cursor.
 - **Face alignment** with **Space** over a face to frame it straight on. Orbit to return to the previous projection, or press **F** to fit the whole model.
 - **Standard views** (**V**) with **⌘1–6** for Top, Bottom, Left, Right, Front and Back, in order. Move the pointer near the top-right corner to reveal the cube. Click a face or corner to snap to it, or drag to rotate. Press **P** to switch between perspective and orthographic projection.
 - **Display controls** for solid (**1**), solid with edges (**2**), and wireframe (**3**). Toggle the grid with **G** and axes with **A**, or press **C** to open the palette and change model and background colors.
-- **Model information** shows dimensions and triangle count when you press **I**. STEP dimensions are in millimeters. STL files have no built-in unit.
+- **Model information** shows dimensions and triangle count when you press **I**. STEP and SolidWorks dimensions are in millimeters. STL files have no built-in unit.
 - **Live reload** keeps your camera in place when you save a file. If a save fails to load, the last valid model stays visible.

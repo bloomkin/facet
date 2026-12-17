@@ -33,6 +33,7 @@ rune_manifest=$(cargo metadata --locked --format-version 1 --filter-platform "$t
     python3 -c 'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune"))')
 rune_root="$(dirname "$rune_manifest")/../.."
 cp "$rune_root/LICENSE" "$resources/Rune-LICENSE.txt"
+cp "$rune_root/crates/rune-text/assets/Inter-LICENSE.txt" "$resources/"
 cp "$rune_root/THIRD_PARTY_NOTICES.md" "$resources/Rune-THIRD-PARTY-NOTICES.md"
 cp "$rust_copyright" "$resources/Rust-standard-library-COPYRIGHT.html"
 

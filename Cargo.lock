@@ -318,6 +318,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "font-types"
+version = "0.12.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -368,6 +377,18 @@ name = "glam"
 version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+
+[[package]]
+name = "harfrust"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts",
+ "smallvec",
+]
 
 [[package]]
 name = "hashbrown"
@@ -670,6 +691,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "read-fonts"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
+dependencies = [
+ "bytemuck",
+ "font-types",
+ "once_cell",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -773,6 +805,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-font"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=a3acb207c530b0d1b71a3e3c5a015e33c943d729#a3acb207c530b0d1b71a3e3c5a015e33c943d729"
+dependencies = [
+ "rune-unicode",
+]
+
+[[package]]
 name = "rune-gpu"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=a3acb207c530b0d1b71a3e3c5a015e33c943d729#a3acb207c530b0d1b71a3e3c5a015e33c943d729"
@@ -799,8 +839,14 @@ dependencies = [
  "rune-core",
  "rune-deflate",
  "rune-objc",
+ "rune-svg",
  "rune-win32",
 ]
+
+[[package]]
+name = "rune-justify"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=a3acb207c530b0d1b71a3e3c5a015e33c943d729#a3acb207c530b0d1b71a3e3c5a015e33c943d729"
 
 [[package]]
 name = "rune-layout"
@@ -883,15 +929,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-svg"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=a3acb207c530b0d1b71a3e3c5a015e33c943d729#a3acb207c530b0d1b71a3e3c5a015e33c943d729"
+dependencies = [
+ "rune-core",
+ "rune-deflate",
+]
+
+[[package]]
 name = "rune-text"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=a3acb207c530b0d1b71a3e3c5a015e33c943d729#a3acb207c530b0d1b71a3e3c5a015e33c943d729"
 dependencies = [
+ "bytemuck",
+ "harfrust",
+ "libc",
+ "procwatch",
  "rune-brotli",
  "rune-core",
+ "rune-deflate",
+ "rune-font",
  "rune-image",
+ "rune-justify",
  "rune-motion",
+ "rune-objc",
  "rune-paint",
+ "rune-svg",
+ "rune-unicode",
+ "rune-win32",
+ "skrifa",
 ]
 
 [[package]]
@@ -913,6 +980,11 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "rune-unicode"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=a3acb207c530b0d1b71a3e3c5a015e33c943d729#a3acb207c530b0d1b71a3e3c5a015e33c943d729"
 
 [[package]]
 name = "rune-unix"
@@ -1083,10 +1155,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "skrifa"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
+dependencies = [
+ "bytemuck",
+ "read-fonts",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "smallvec"
+version = "1.16.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "stl_io"

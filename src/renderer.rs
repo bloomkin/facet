@@ -1,5 +1,7 @@
+mod edges;
+
 use crate::{
-    Viewer,
+    Mode, Viewer,
     mesh::{Mesh, Vertex},
 };
 use rune::{
@@ -35,6 +37,7 @@ impl Compositor<Viewer> for Renderer {
         {
             if let Some(scene) = &mut self.scene {
                 scene.vertices = vertex_buffer(frame.device, &mesh);
+                scene.edges = None;
             }
             self.mesh = Some(mesh);
         }
@@ -48,6 +51,19 @@ impl Compositor<Viewer> for Renderer {
         }
 
         let camera = &frame.rt.state.camera;
+        let display = frame.rt.state.display;
+        let background = display.background.unwrap_or(if frame.rt.env().system_dark {
+            [0.016, 0.019, 0.024]
+        } else {
+            [0.84, 0.86, 0.9]
+        });
+        let light = glam::Vec3::from(background).dot(glam::Vec3::new(0.213, 0.715, 0.072)) > 0.35;
+        let wire = display.mode == Mode::Wireframe;
+        if display.mode != Mode::Solid {
+            scene
+                .edges
+                .get_or_insert_with(|| Lines::new(frame.device, mesh));
+        }
         let (width, height) = frame.size;
         let uniforms = Uniforms {
             view_projection: camera
@@ -55,9 +71,27 @@ impl Compositor<Viewer> for Renderer {
                 .to_cols_array(),
             eye: camera.eye().to_array(),
             srgb: frame.format.is_srgb() as u32,
+            back: camera.back().to_array(),
+            orthographic: camera.orthographic as u32,
+            model: display.model.unwrap_or_default(),
+            override_color: display.model.is_some() as u32,
+            ink: if wire && !light {
+                [0.55, 0.77, 1.0]
+            } else {
+                [0.008, 0.012, 0.022]
+            },
+            min_z: mesh.min_z,
+            grid: background.map(|c| if light { c * 0.68 } else { c + 0.07 }),
+            half_grid: 12,
+            background,
+            wire: wire as u32,
         };
         frame.write_buffer(&scene.uniforms, 0, bytemuck::bytes_of(&uniforms));
-        let bg = if frame.format.is_srgb() { 0.016 } else { 0.133 };
+        let [r, g, b] = if frame.format.is_srgb() {
+            background
+        } else {
+            background.map(rune::color::extended_srgb_encode)
+        };
         let mut pass = frame.encoder.begin_render_pass(&gpu::RenderPassDescriptor {
             color_attachments: &[Some(gpu::RenderPassColorAttachment {
                 view: &scene.targets.color,
@@ -65,9 +99,9 @@ impl Compositor<Viewer> for Renderer {
                 depth_slice: None,
                 ops: gpu::Operations {
                     load: gpu::LoadOp::Clear(gpu::Color {
-                        r: bg,
-                        g: bg,
-                        b: bg,
+                        r: r.into(),
+                        g: g.into(),
+                        b: b.into(),
                         a: 1.0,
                     }),
                     store: gpu::StoreOp::Discard,
@@ -83,10 +117,31 @@ impl Compositor<Viewer> for Renderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(&scene.pipeline);
         pass.set_bind_group(0, &scene.bindings, &[]);
+        if display.grid || display.axes {
+            pass.set_pipeline(&scene.guides);
+            if display.grid {
+                // Two line segments per grid coordinate, after the three axes.
+                let cells = uniforms.half_grid * 2;
+                pass.draw(6..6 + 4 * (cells + 1), 0..1);
+            }
+            if display.axes {
+                pass.draw(0..6, 0..1);
+            }
+        }
         pass.set_vertex_buffer(0, scene.vertices.slice(..));
-        pass.draw(0..mesh.vertices.len() as u32, 0..1);
+        if !wire {
+            pass.set_pipeline(&scene.solid);
+            pass.draw(0..mesh.vertices.len() as u32, 0..1);
+        }
+        if display.mode != Mode::Solid
+            && let Some(edges) = &scene.edges
+        {
+            pass.set_pipeline(&scene.lines);
+            pass.set_index_buffer(edges.buffer.slice(..), gpu::IndexFormat::Uint32);
+            let count = if wire { edges.all } else { edges.features };
+            pass.draw_indexed(0..count, 0, 0..1);
+        }
         drop(pass);
         frame.prepare_ui();
         frame.ui.draw_over(frame.encoder, frame.target);
@@ -99,6 +154,16 @@ struct Uniforms {
     view_projection: [f32; 16],
     eye: [f32; 3],
     srgb: u32,
+    back: [f32; 3],
+    orthographic: u32,
+    model: [f32; 3],
+    override_color: u32,
+    ink: [f32; 3],
+    min_z: f32,
+    grid: [f32; 3],
+    half_grid: u32,
+    background: [f32; 3],
+    wire: u32,
 }
 
 struct Targets {
@@ -143,12 +208,37 @@ struct Scene {
     vertices: gpu::Buffer,
     uniforms: gpu::Buffer,
     bindings: gpu::BindGroup,
-    pipeline: gpu::RenderPipeline,
+    solid: gpu::RenderPipeline,
+    lines: gpu::RenderPipeline,
+    guides: gpu::RenderPipeline,
+    edges: Option<Lines>,
+}
+
+struct Lines {
+    buffer: gpu::Buffer,
+    features: u32,
+    all: u32,
+}
+
+impl Lines {
+    fn new(device: &gpu::Device, mesh: &Mesh) -> Self {
+        let (indices, features) = edges::indices(&mesh.vertices);
+        let buffer = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
+            label: Some("Model edges"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: gpu::BufferUsages::INDEX,
+        });
+        Self {
+            buffer,
+            features,
+            all: indices.len() as u32,
+        }
+    }
 }
 
 fn vertex_buffer(device: &gpu::Device, mesh: &Mesh) -> gpu::Buffer {
     device.create_buffer_init(&gpu::util::BufferInitDescriptor {
-        label: Some("STL triangles"),
+        label: Some("Model triangles"),
         contents: bytemuck::cast_slice(&mesh.vertices),
         usage: gpu::BufferUsages::VERTEX,
     })
@@ -185,7 +275,64 @@ impl Scene {
                 resource: uniforms.as_entire_binding(),
             }],
         });
-        let pipeline = pipeline(device, frame.format, &layout);
+        let shader = device.create_shader_module(gpu::include_wgsl!("mesh.wgsl"));
+        let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = |vertex, line, buffers: &[Option<gpu::VertexBufferLayout<'_>>]| {
+            device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
+                label: Some(vertex),
+                layout: Some(&layout),
+                vertex: gpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: gpu::PrimitiveState {
+                    topology: if line {
+                        gpu::PrimitiveTopology::LineList
+                    } else {
+                        gpu::PrimitiveTopology::TriangleList
+                    },
+                    ..Default::default()
+                },
+                depth_stencil: Some(gpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(!line),
+                    depth_compare: Some(gpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: gpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(gpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(if line {
+                        "line_fragment"
+                    } else {
+                        "fragment_main"
+                    }),
+                    compilation_options: Default::default(),
+                    targets: &[Some(gpu::ColorTargetState {
+                        format: frame.format,
+                        blend: None,
+                        write_mask: gpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let buffers = [Some(gpu::VertexBufferLayout {
+            array_stride: size_of::<Vertex>() as u64,
+            step_mode: gpu::VertexStepMode::Vertex,
+            attributes: &gpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
+        })];
         Self {
             device: frame.device_key(),
             format: frame.format,
@@ -193,58 +340,10 @@ impl Scene {
             vertices,
             uniforms,
             bindings,
-            pipeline,
+            solid: pipeline("vertex_main", false, &buffers),
+            lines: pipeline("edge_vertex", true, &buffers),
+            guides: pipeline("guide_vertex", true, &[]),
+            edges: None,
         }
     }
-}
-
-fn pipeline(
-    device: &gpu::Device,
-    format: gpu::TextureFormat,
-    bindings: &gpu::BindGroupLayout,
-) -> gpu::RenderPipeline {
-    let shader = device.create_shader_module(gpu::include_wgsl!("mesh.wgsl"));
-    let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
-        label: None,
-        bind_group_layouts: &[Some(bindings)],
-        immediate_size: 0,
-    });
-    device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
-        label: Some("STL"),
-        layout: Some(&layout),
-        vertex: gpu::VertexState {
-            module: &shader,
-            entry_point: Some("vertex_main"),
-            compilation_options: Default::default(),
-            buffers: &[Some(gpu::VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: gpu::VertexStepMode::Vertex,
-                attributes: &gpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
-            })],
-        },
-        primitive: Default::default(),
-        depth_stencil: Some(gpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(gpu::CompareFunction::Less),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        multisample: gpu::MultisampleState {
-            count: SAMPLES,
-            ..Default::default()
-        },
-        fragment: Some(gpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fragment_main"),
-            compilation_options: Default::default(),
-            targets: &[Some(gpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: gpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
 }

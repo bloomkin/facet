@@ -1,4 +1,5 @@
 mod edges;
+mod metal;
 
 use crate::{
     Mode, Viewer,
@@ -187,25 +188,7 @@ struct Targets {
 
 impl Targets {
     fn new(frame: &Frame<'_, Viewer>) -> Self {
-        let attachment = |format| {
-            frame
-                .device
-                .create_texture(&gpu::TextureDescriptor {
-                    label: None,
-                    size: gpu::Extent3d {
-                        width: frame.size.0,
-                        height: frame.size.1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: SAMPLES,
-                    dimension: gpu::TextureDimension::D2,
-                    format,
-                    usage: gpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
+        let attachment = |format| metal::attachment(frame.device, frame.size, format);
         Self {
             size: frame.size,
             color: attachment(frame.format),

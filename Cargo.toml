@@ -10,12 +10,14 @@ cadrum = { version = "=0.9.3", default-features = false }
 foldhash = "0.2"
 rayon = "1"
 glam = "0.34"
+memmap2 = "0.9"
 notify = "9"
 obvhs = { version = "0.4", features = ["small_bvh2_node"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", default-features = false, features = ["svg", "embedded-sans", "layer-effects", "native-file-dialog", "macos-standard-menus", "metal-backend"] }
 stl_io = "0.11"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", features = ["metal"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSDocumentController", "NSAlert", "NSWindow", "NSResponder", "NSApplication", "NSControl", "NSButton", "NSView", "std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSBundle", "NSError", "NSURL", "NSArray", "NSString", "NSObject", "std"] }

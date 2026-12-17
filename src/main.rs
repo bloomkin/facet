@@ -1,9 +1,11 @@
 mod camera;
 mod mesh;
+mod reload;
 mod renderer;
 
 use camera::Camera;
 use mesh::Mesh;
+use reload::Reload;
 use renderer::Renderer;
 use rune::{App, AppSpec, Cx, El, Key, el};
 use std::{env, path::PathBuf, process::ExitCode};
@@ -11,6 +13,7 @@ use std::{env, path::PathBuf, process::ExitCode};
 #[derive(Default)]
 struct Viewer {
     camera: Camera,
+    pending_mesh: Option<Mesh>,
 }
 
 fn view(_: &Viewer, cx: &mut Cx<Viewer>) -> El {
@@ -53,14 +56,6 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let path = PathBuf::from(path);
-    let mesh = match Mesh::load(&path) {
-        Ok(mesh) => mesh,
-        Err(error) => {
-            eprintln!("facet: {}: {error}", path.display());
-            return ExitCode::FAILURE;
-        }
-    };
-
     let mut spec = AppSpec::new("Facet", (1024.0, 768.0), Viewer::default, view);
     spec.on_key = Some(|viewer, event, _| {
         if matches!(&event.key, Key::Text(s) if s.eq_ignore_ascii_case("f")) {
@@ -69,9 +64,27 @@ fn main() -> ExitCode {
         }
         false
     });
-    App::new(spec)
-        .args([])
-        .compositor(Renderer::new(mesh))
-        .run();
+    let app = App::new(spec).args([]);
+    let handle = app.handle();
+    let name = path.display().to_string();
+    let (_watcher, mesh) = match Reload::start(path.clone(), move |result| {
+        if let Err(error) = &result {
+            eprintln!("facet: {name}: {error}");
+        }
+        handle.update(move |viewer, tx| match result {
+            Ok(mesh) => {
+                viewer.pending_mesh = Some(mesh);
+                tx.set_title("Facet");
+            }
+            Err(_) => tx.set_title("Facet — Reload failed, showing last valid model"),
+        });
+    }) {
+        Ok(model) => model,
+        Err(error) => {
+            eprintln!("facet: {}: {error}", path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    app.compositor(Renderer::new(mesh)).run();
     ExitCode::SUCCESS
 }

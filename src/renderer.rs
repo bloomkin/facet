@@ -35,6 +35,12 @@ impl Compositor<Viewer> for Renderer {
         {
             self.release_gpu();
         }
+        if let Some(mesh) = frame.rt.state.pending_mesh.take() {
+            if let Some(scene) = &mut self.scene {
+                scene.vertices = vertex_buffer(frame.device, &mesh);
+            }
+            self.mesh = mesh;
+        }
         let scene = self
             .scene
             .get_or_insert_with(|| Scene::new(frame, &self.mesh));
@@ -138,14 +144,18 @@ struct Scene {
     pipeline: gpu::RenderPipeline,
 }
 
+fn vertex_buffer(device: &gpu::Device, mesh: &Mesh) -> gpu::Buffer {
+    device.create_buffer_init(&gpu::util::BufferInitDescriptor {
+        label: Some("STL triangles"),
+        contents: bytemuck::cast_slice(&mesh.vertices),
+        usage: gpu::BufferUsages::VERTEX,
+    })
+}
+
 impl Scene {
     fn new(frame: &Frame<'_, Viewer>, mesh: &Mesh) -> Self {
         let device = frame.device;
-        let vertices = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
-            label: Some("STL triangles"),
-            contents: bytemuck::cast_slice(&mesh.vertices),
-            usage: gpu::BufferUsages::VERTEX,
-        });
+        let vertices = vertex_buffer(device, mesh);
         let uniforms = device.create_buffer(&gpu::BufferDescriptor {
             label: Some("Camera"),
             size: size_of::<Uniforms>() as u64,

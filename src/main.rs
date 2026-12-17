@@ -57,12 +57,6 @@ struct Document {
 }
 
 impl Viewer {
-    fn load(&mut self, tx: &mut Tx) {
-        if let Some(source) = &mut self.source {
-            source.load(self.handle.clone(), self.document.as_ref(), tx);
-        }
-    }
-
     fn select_view(&mut self, view: View, tx: &mut Tx) {
         tx.instant();
         self.camera.set_view(view);
@@ -122,7 +116,7 @@ fn loading(source: &Reload, dark: bool) -> El {
                     .hover(fg.alpha(0.2))
                     .press(fg.alpha(0.24))
                     .child(text("Retry").font(TextStyle::new(14., 500.)).color(fg))
-                    .on_press(Viewer::load),
+                    .on_press(Viewer::retry),
             )
     } else {
         content.child(
@@ -137,8 +131,10 @@ fn open_files(viewer: &mut Viewer, paths: &[PathBuf], tx: &mut Tx) {
     for path in paths {
         // Reserve the picker window immediately, even while the first file loads.
         if viewer.source.is_none() {
-            viewer.source = Some(Reload::new(path.clone(), false));
-            viewer.load(tx);
+            let source = Reload::new(path.clone(), false);
+            tx.set_title(source.loading_title());
+            source.start(viewer.handle.clone());
+            viewer.source = Some(source);
         } else {
             rune::open_window(window(Some(Reload::new(path.clone(), false))));
         }
@@ -152,16 +148,19 @@ fn viewer_app() -> App<Viewer> {
     let mut spec = AppSpec::without_init("Facet", (1024.0, 768.0), view);
     // Keep room for the compact toolbar and its tallest popover.
     spec.min_size = Some((420.0, 320.0));
-    spec.poll = Some(|viewer, now, tx| {
-        let loading = viewer.source.as_ref().is_some_and(|source| source.due(now));
-        if loading {
-            viewer.load(tx);
+    spec.poll = Some(|viewer, _, tx| {
+        let camera = &mut viewer.camera;
+        if !camera.animating() {
+            return false;
         }
-        if !viewer.camera.animating() {
-            return loading;
+        let (right, up) = (camera.right(), camera.up());
+        camera.advance(Instant::now());
+        // Projection and fit only affect the Metal camera. The view cube needs
+        // a new layout only when its orientation changes.
+        if right.abs_diff_eq(camera.right(), 1e-6) && up.abs_diff_eq(camera.up(), 1e-6) {
+            return false;
         }
         tx.instant();
-        viewer.camera.advance(Instant::now());
         true
     });
     spec.on_key = Some(|viewer, event, tx| {
@@ -180,7 +179,7 @@ fn viewer_app() -> App<Viewer> {
             if event.mods != rune::Mods::NONE || !matches!(&event.key, Key::Text(s) if s == " ") {
                 return false;
             }
-            if navigation::align(viewer) {
+            if navigation::align(viewer, false) {
                 tx.instant();
                 macos::refresh(viewer);
             }
@@ -196,8 +195,11 @@ fn window(source: Option<Reload>) -> WindowSpec<Viewer> {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
     let mut app = viewer_app();
     let handle = app.handle();
-    if source.is_some() {
-        handle.update(Viewer::load);
+    if let Some(source) = &source {
+        let title = source.loading_title();
+        handle.update(move |_, tx| tx.set_title(title));
+        // Overlap parsing with the remaining window and GPU setup.
+        source.start(handle.clone());
     } else {
         // Rune delivers files from a Finder launch before the first frame.
         let ready = handle.clone();
@@ -228,14 +230,6 @@ fn window(source: Option<Reload>) -> WindowSpec<Viewer> {
 }
 
 fn main() -> io::Result<ExitCode> {
-    // With packing overlapped, ten workers matched the previous 400-part
-    // assembly import time while retaining less OpenCascade scratch memory.
-    let workers = std::thread::available_parallelism().map_or(1, usize::from);
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(workers.min(10))
-        .build_global()
-        .expect("Initialize model import workers");
-
     let mut windows = Vec::new();
     for path in env::args_os().skip(1) {
         let path = std::path::absolute(path)?;

@@ -234,7 +234,10 @@ impl Camera {
             axes,
             pivot: axes * ((min + max) * 0.5),
             offset: Vec3::ZERO,
-            scale: (span * 0.5 * 1.1).max(Self::MIN_SCALE),
+            // A curved STL surface can yield just one tiny triangle. Limit each fit to 3× zoom.
+            scale: (span * 0.5 * 1.1)
+                .max(self.pose.scale / 3.0)
+                .max(Self::MIN_SCALE),
         };
         if !self.orthographic {
             self.toggle_projection();

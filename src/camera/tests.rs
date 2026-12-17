@@ -42,7 +42,7 @@ fn face_fit_preserves_manual_projection_and_free_orbit_restores_perspective() {
             camera.toggle_projection();
         }
         let center = Vec3::new(0.1, 0.3, 0.4);
-        let half = Vec3::new(0.6, 0.1, 0.);
+        let half = Vec3::new(0.8, 0.1, 0.);
         camera.align(Vec3::Z, [center - half, center + half].into_iter(), size);
         camera.finish_animation();
         assert_eq!(camera.back(), Vec3::Z);
@@ -52,6 +52,11 @@ fn face_fit_preserves_manual_projection_and_free_orbit_restores_perspective() {
         assert!(screen(&camera, size, center).abs_diff_eq(size * 0.5, 0.001));
         camera.pan(0.1, 0.2);
         camera.zoom_at(1.5, center);
+        let before = camera.pose.scale;
+        let tiny = half * 0.001;
+        camera.align(Vec3::Z, [center - tiny, center + tiny].into_iter(), size);
+        camera.finish_animation();
+        assert!((before / camera.pose.scale - 3.0).abs() < 1e-5);
         assert!(camera.orthographic);
         camera.orbit(0.1, -0.1);
         camera.finish_animation();

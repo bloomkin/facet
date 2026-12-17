@@ -1,0 +1,360 @@
+mod icons;
+
+use crate::{Mode, Viewer, camera::View, mesh::MeshInfo};
+use rune::{Align, Color, Cx, El, Icon, Side, TextStyle, Tx, col, el, icon, row, spacer, text};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Panel {
+    Views,
+    Colors,
+    Info,
+}
+
+#[derive(Default)]
+pub struct State {
+    panel: Option<Panel>,
+}
+
+pub fn dismiss(viewer: &mut Viewer) -> bool {
+    viewer.toolbar.panel.take().is_some()
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Fit,
+    Projection,
+    Grid,
+    Axes,
+    Mode(Mode),
+    Panel(Panel),
+}
+
+impl Action {
+    fn apply(self, viewer: &mut Viewer) {
+        let open = viewer.toolbar.panel.take();
+        match self {
+            Self::Fit => viewer.camera.fit(),
+            Self::Projection => viewer.camera.orthographic = !viewer.camera.orthographic,
+            Self::Grid => viewer.display.grid = !viewer.display.grid,
+            Self::Axes => viewer.display.axes = !viewer.display.axes,
+            Self::Mode(mode) => viewer.display.mode = mode,
+            Self::Panel(panel) => viewer.toolbar.panel = (open != Some(panel)).then_some(panel),
+        }
+    }
+}
+
+pub fn key(viewer: &mut Viewer, key: &str) -> bool {
+    let action = match key {
+        "p" | "P" => Action::Projection,
+        "g" | "G" => Action::Grid,
+        "a" | "A" => Action::Axes,
+        "1" => Action::Mode(Mode::Solid),
+        "2" => Action::Mode(Mode::Edges),
+        "3" => Action::Mode(Mode::Wireframe),
+        "i" | "I" => Action::Panel(Panel::Info),
+        _ => return false,
+    };
+    action.apply(viewer);
+    true
+}
+
+struct Theme {
+    surface: Color,
+    foreground: Color,
+    accent: Color,
+    button_padding: f32,
+}
+
+impl Theme {
+    fn new(dark: bool, width: f32) -> Self {
+        let color = |light, night| Color::srgb(if dark { night } else { light });
+        Self {
+            surface: color(0xfaf9fc, 0x28262e),
+            foreground: color(0x2b2532, 0xf4f1f7),
+            accent: color(0xae2364, 0xff96c7),
+            button_padding: if width < 420.0 { 4.0 } else { 8.0 },
+        }
+    }
+
+    fn panel(&self, content: El) -> El {
+        content
+            .radius(15.0)
+            .fill(self.surface.alpha(0.94))
+            .border(1.0, self.foreground.alpha(0.13))
+            .shadow(4.0, 15.0, Color::BLACK.alpha(0.18))
+            .hit()
+    }
+
+    fn button(
+        &self,
+        glyph: &'static Icon,
+        label: &'static str,
+        selected: bool,
+        action: Action,
+    ) -> El {
+        let color = if selected {
+            self.accent
+        } else {
+            self.foreground
+        };
+        row()
+            .key(glyph.name)
+            .h(34.0)
+            .px(self.button_padding)
+            .center()
+            .gap(5.0)
+            .radius(9.0)
+            .label(label)
+            .help(if selected && matches!(action, Action::Panel(_)) {
+                ""
+            } else {
+                label
+            })
+            .help_above()
+            .focusable(true)
+            .fill(if selected {
+                color.alpha(0.16)
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover(color.alpha(if selected { 0.24 } else { 0.09 }))
+            .press(color.alpha(0.2))
+            .child(icon(glyph, 18.0).color(color))
+            .on_press(move |s: &mut Viewer, tx: &mut Tx| {
+                tx.instant();
+                action.apply(s);
+            })
+    }
+}
+
+fn caption(label: impl Into<String>, color: Color) -> El {
+    text(label.into())
+        .font(TextStyle::new(13.0, 500.0))
+        .color(color)
+}
+
+pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
+    let (width, height) = cx.window_size();
+    let t = Theme::new(cx.system_dark(), width);
+    let d = &viewer.display;
+    let panel = viewer.toolbar.panel;
+    let ortho = viewer.camera.orthographic;
+    let divider = || el().size(1.0, 19.0).mx(4.0).fill(t.foreground.alpha(0.16));
+    let mut fit = t.button(&icons::FIT, "Fit model (F)", false, Action::Fit);
+    let mut views = t.button(
+        &icons::VIEWS,
+        "Standard views",
+        panel == Some(Panel::Views),
+        Action::Panel(Panel::Views),
+    );
+    let mut projection = t.button(
+        if ortho {
+            &icons::ORTHO
+        } else {
+            &icons::PERSPECTIVE
+        },
+        if ortho {
+            "Switch to perspective (P)"
+        } else {
+            "Switch to orthographic (P)"
+        },
+        false,
+        Action::Projection,
+    );
+    if width >= 580.0 {
+        fit = fit.child(caption("Fit", t.foreground));
+        views = views.child(caption("Views", t.foreground));
+        projection = projection.child(caption(
+            if ortho { "Orthographic" } else { "Perspective" },
+            t.foreground,
+        ));
+    }
+    let mut bar = row()
+        .key("toolbar")
+        .padding(6.0)
+        .center_y()
+        .gap(1.0)
+        .child(fit)
+        .child(views.child(icon(&icons::DOWN, 12.0).color(t.foreground)))
+        .child(projection)
+        .child(divider());
+    for (glyph, label, mode) in [
+        (&icons::SOLID, "Solid (1)", Mode::Solid),
+        (&icons::EDGES, "Solid with edges (2)", Mode::Edges),
+        (&icons::WIRE, "Wireframe (3)", Mode::Wireframe),
+    ] {
+        bar = bar.child(t.button(glyph, label, d.mode == mode, Action::Mode(mode)));
+    }
+    bar = bar
+        .child(divider())
+        .child(t.button(&icons::GRID, "Grid (G)", d.grid, Action::Grid))
+        .child(t.button(&icons::AXES, "Axes (A)", d.axes, Action::Axes))
+        .child(t.button(
+            &icons::PALETTE,
+            "Colors",
+            panel == Some(Panel::Colors),
+            Action::Panel(Panel::Colors),
+        ))
+        .child(t.button(
+            &icons::INFO,
+            "Model information (I)",
+            panel == Some(Panel::Info),
+            Action::Panel(Panel::Info),
+        ));
+    let mut overlay = row()
+        .absolute(0.0, height - 64.0)
+        .w_full()
+        .h(46.0)
+        .center()
+        .child(t.panel(bar));
+    if let Some(panel) = panel {
+        let (anchor, content) = match panel {
+            Panel::Views => (&icons::VIEWS, views_panel(&t)),
+            Panel::Colors => (&icons::PALETTE, colors(&t, viewer)),
+            Panel::Info => (
+                &icons::INFO,
+                information(&t, viewer.document.as_ref().unwrap().info),
+            ),
+        };
+        overlay = overlay.child(
+            t.panel(content)
+                .key("toolbar-panel")
+                .anchored_fit(anchor.name, Side::Top, Align::Center, 15.0)
+                .anchored_margin(12.0),
+        );
+    }
+    overlay
+}
+
+fn views_panel(t: &Theme) -> El {
+    let mut menu = col().w(156.0).padding(6.0);
+    for (label, view) in [
+        ("Isometric", View::Isometric),
+        ("Front", View::Front),
+        ("Back", View::Back),
+        ("Left", View::Left),
+        ("Right", View::Right),
+        ("Top", View::Top),
+        ("Bottom", View::Bottom),
+    ] {
+        menu = menu.child(
+            row()
+                .key(label)
+                .h(28.0)
+                .px(10.0)
+                .center_y()
+                .focusable(true)
+                .radius(8.0)
+                .hover(t.foreground.alpha(0.09))
+                .press(t.foreground.alpha(0.15))
+                .child(caption(label, t.foreground))
+                .on_press(move |s: &mut Viewer, tx: &mut Tx| {
+                    tx.instant();
+                    s.camera.set_view(view);
+                    dismiss(s);
+                }),
+        );
+    }
+    menu
+}
+
+fn colors(t: &Theme, viewer: &Viewer) -> El {
+    let mut panel = col().padding(14.0).gap(8.0);
+    for (name, current, model) in [
+        ("Model", viewer.display.model, true),
+        ("Background", viewer.display.background, false),
+    ] {
+        let mut line = row().gap(4.0);
+        for (title, value) in [
+            ("Default", None),
+            ("Graphite", Some(0x252731)),
+            ("Slate", Some(0x67788f)),
+            ("White", Some(0xf3f4f6)),
+            ("Blue", Some(0x679ffc)),
+            ("Jade", Some(0x55c5a6)),
+            ("Amber", Some(0xf5b45e)),
+            ("Rose", Some(0xf381aa)),
+        ] {
+            let paint = value.map(Color::srgb);
+            let rgb = paint.map(|c| [c.r, c.g, c.b]);
+            let selected = rgb == current;
+            let mut swatch = row()
+                .key(format!("{name}-{title}"))
+                .center()
+                .size(26.0, 26.0)
+                .radius(13.0)
+                .border(
+                    1.5,
+                    if selected {
+                        t.accent
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                )
+                .focusable(true)
+                .label(format!("{name} · {title}"))
+                .help(title)
+                .help_above()
+                .hover(t.foreground.alpha(0.12));
+            if let Some(color) = paint {
+                let mut disk = row()
+                    .size(20.0, 20.0)
+                    .radius(10.0)
+                    .center()
+                    .fill(color)
+                    .border(1.0, t.foreground.alpha(0.15));
+                if selected {
+                    disk = disk.child(icon(&icons::CHECK, 14.0).color(if color.g > 0.35 {
+                        Color::BLACK
+                    } else {
+                        Color::WHITE
+                    }));
+                }
+                swatch = swatch.child(disk);
+            } else {
+                swatch = swatch.child(icon(&icons::RESET, 15.0).color(t.foreground));
+            }
+            line = line.child(swatch.on_press(move |s: &mut Viewer, tx: &mut Tx| {
+                tx.instant();
+                if model {
+                    s.display.model = rgb
+                } else {
+                    s.display.background = rgb
+                }
+            }));
+        }
+        panel = panel.child(caption(name, t.foreground)).child(line);
+    }
+    panel
+}
+
+fn information(t: &Theme, info: MeshInfo) -> El {
+    let mut panel = col().w(220.0).padding(15.0).gap(8.0);
+    let unit = if info.millimeters { " mm" } else { " units" };
+    let mut count = info.triangles.to_string();
+    for i in (1..count.len()).rev().skip(2).step_by(3) {
+        count.insert(i, ',');
+    }
+    for (name, value) in ["X", "Y", "Z"]
+        .into_iter()
+        .zip(info.dimensions)
+        .map(|(axis, n)| {
+            if n > 0.0 && n < 0.001 || n >= 1e9 {
+                return (axis, format!("{n:.3e}{unit}"));
+            }
+            let rounded = format!("{n:.3}");
+            let number = rounded.trim_end_matches('0').trim_end_matches('.');
+            (axis, format!("{number}{unit}"))
+        })
+        .chain([("Triangles", count)])
+    {
+        panel = panel.child(
+            row()
+                .center_y()
+                .child(caption(name, t.foreground.alpha(0.7)))
+                .child(spacer())
+                .child(caption(value, t.foreground)),
+        );
+    }
+    panel
+}

@@ -11,7 +11,7 @@ use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSAlert, NSDocumentController};
 use objc2_foundation::{NSString, NSURL};
 use rune::{App, FileDialogOptions, MenuItem, Tx};
-use std::{io, path::Path};
+use std::path::Path;
 
 pub fn configure(mut app: App<Viewer>, viewer: &Viewer) -> App<Viewer> {
     if updater::configured() {
@@ -49,8 +49,8 @@ fn documents() -> Retained<NSDocumentController> {
 pub fn note_opened(path: &Path, viewer: &Viewer) {
     if let Some(url) = NSURL::from_file_path(path) {
         documents().noteNewRecentDocumentURL(&url);
-        refresh(viewer);
     }
+    refresh(viewer);
 }
 
 pub fn refresh(viewer: &Viewer) {
@@ -221,12 +221,4 @@ fn dialog(title: &str, detail: &str) -> Retained<NSAlert> {
 
 fn alert(title: &str, detail: &str) {
     dialog(title, detail).runModal();
-}
-
-pub fn show_error(path: &Path, error: &io::Error) {
-    let name = path
-        .file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy();
-    alert(&format!("Couldn’t open “{name}”"), &error.to_string());
 }

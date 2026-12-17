@@ -15,7 +15,7 @@ use renderer::Renderer;
 use rune::{App, AppHandle, AppSpec, Chrome, Cx, El, Key, Tx, WindowSpec, el};
 use std::{
     env, io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::ExitCode,
     sync::atomic::{AtomicUsize, Ordering},
     time::Instant,
@@ -48,104 +48,102 @@ struct Viewer {
     cube_hover: Option<glam::Vec3>,
     cube_dragging: bool,
     document: Option<Document>,
+    source: Option<Reload>,
 }
 
 struct Document {
-    path: PathBuf,
     mesh: Mesh,
     revision: u64,
-    _watcher: Option<Reload>,
-}
-
-impl Document {
-    fn load(path: &Path, handle: AppHandle<Viewer>) -> io::Result<Self> {
-        let path = std::path::absolute(path)?;
-        let (watcher, mesh) = Reload::start(path.clone(), move |result| {
-            handle.update(move |viewer, tx| {
-                let Some(doc) = &mut viewer.document else {
-                    return;
-                };
-                match result {
-                    Ok(mesh) => {
-                        doc.mesh = mesh;
-                        doc.revision += 1;
-                        viewer.navigation = navigation::State::default();
-                        tx.set_title(doc.title());
-                    }
-                    Err(error) => {
-                        eprintln!("facet: {}: {error}", doc.path.display());
-                        tx.set_title(format!(
-                            "{} — Reload failed, showing last valid model",
-                            doc.title()
-                        ));
-                    }
-                }
-            });
-        })?;
-        Ok(Self {
-            path,
-            mesh,
-            revision: 0,
-            _watcher: watcher,
-        })
-    }
-
-    fn title(&self) -> String {
-        self.path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    }
 }
 
 impl Viewer {
+    fn load(&mut self, tx: &mut Tx) {
+        if let Some(source) = &mut self.source {
+            source.load(self.handle.clone(), self.document.as_ref(), tx);
+        }
+    }
+
     fn select_view(&mut self, view: View, tx: &mut Tx) {
         tx.instant();
         self.camera.set_view(view);
         self.cube_hover = None;
         toolbar::dismiss(self);
     }
-
-    fn show_document(&self, tx: &mut Tx) {
-        if let Some(doc) = &self.document {
-            tx.set_title(doc.title());
-            tx.set_represented_file(Some(doc.path.clone()));
-            macos::note_opened(&doc.path, self);
-        }
-    }
 }
 
 fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
     let root = el().w_full().h_full().on_drop_files(open_files);
     if viewer.document.is_none() {
-        return root;
+        return match &viewer.source {
+            Some(source) => root.child(loading(source, cx.system_dark())),
+            None => root,
+        };
     }
     root.child(navigation::viewport(cx).child(cube::view(viewer, cx.system_dark())))
         .child(toolbar::view(viewer, cx))
 }
 
+fn loading(source: &Reload, dark: bool) -> El {
+    use rune::{Color, TextStyle, col, text};
+    let (background, foreground) = if dark {
+        (0x22252b, 0xf4f1f7)
+    } else {
+        (0xecf0f4, 0x2b2532)
+    };
+    let fg = Color::srgb(foreground);
+    let content = col()
+        .w_full()
+        .h_full()
+        .center()
+        .gap(12.)
+        .px(32.)
+        .fill(Color::srgb(background));
+    let name = source.name();
+    if let Some(error) = &source.error {
+        content
+            .child(
+                text(format!("Couldn’t open {name}"))
+                    .font(TextStyle::new(17., 600.))
+                    .color(fg),
+            )
+            .child(
+                text(error.clone())
+                    .font(TextStyle::new(13., 400.))
+                    .color(fg.alpha(0.8)),
+            )
+            .child(
+                el().key("retry")
+                    .focusable(true)
+                    .center()
+                    .px(18.)
+                    .h(34.)
+                    .radius(9.)
+                    .fill(fg.alpha(0.12))
+                    .hover(fg.alpha(0.2))
+                    .press(fg.alpha(0.24))
+                    .child(text("Retry").font(TextStyle::new(14., 500.)).color(fg))
+                    .on_press(Viewer::load),
+            )
+    } else {
+        content.child(
+            text(format!("Loading {name}…"))
+                .font(TextStyle::new(15., 500.))
+                .color(fg),
+        )
+    }
+}
+
 fn open_files(viewer: &mut Viewer, paths: &[PathBuf], tx: &mut Tx) {
     for path in paths {
-        // Reuse the initial picker window, then open each document independently.
-        if viewer.document.is_none() {
-            match Document::load(path, viewer.handle.clone()) {
-                Ok(doc) => {
-                    viewer.document = Some(doc);
-                    viewer.show_document(tx);
-                }
-                Err(error) => macos::show_error(path, &error),
-            }
+        // Reserve the picker window immediately, even while the first file loads.
+        if viewer.source.is_none() {
+            viewer.source = Some(Reload::new(path.clone(), false));
+            viewer.load(tx);
         } else {
-            match window(Some(path)) {
-                Ok(spec) => {
-                    rune::open_window(spec);
-                }
-                Err(error) => macos::show_error(path, &error),
-            }
+            rune::open_window(window(Some(Reload::new(path.clone(), false))));
         }
     }
-    if viewer.document.is_none() {
+    if viewer.source.is_none() {
         tx.close_window();
     }
 }
@@ -154,9 +152,13 @@ fn viewer_app() -> App<Viewer> {
     let mut spec = AppSpec::without_init("Facet", (1024.0, 768.0), view);
     // Keep room for the compact toolbar and its tallest popover.
     spec.min_size = Some((420.0, 320.0));
-    spec.poll = Some(|viewer, _, tx| {
+    spec.poll = Some(|viewer, now, tx| {
+        let loading = viewer.source.as_ref().is_some_and(|source| source.due(now));
+        if loading {
+            viewer.load(tx);
+        }
         if !viewer.camera.animating() {
-            return false;
+            return loading;
         }
         tx.instant();
         viewer.camera.advance(Instant::now());
@@ -190,26 +192,23 @@ fn viewer_app() -> App<Viewer> {
         })
 }
 
-fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
+fn window(source: Option<Reload>) -> WindowSpec<Viewer> {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
     let mut app = viewer_app();
     let handle = app.handle();
-    let document = if let Some(path) = path {
-        let doc = Document::load(path, handle.clone())?;
-        handle.update(|viewer, tx| viewer.show_document(tx));
-        Some(doc)
+    if source.is_some() {
+        handle.update(Viewer::load);
     } else {
         // Rune delivers files from a Finder launch before the first frame.
         let ready = handle.clone();
         app = app.on_ready(move |_| {
             ready.update(|viewer, tx| {
-                if viewer.document.is_none() {
+                if viewer.source.is_none() {
                     macos::choose_files(tx);
                 }
             });
         });
-        None
-    };
+    }
     let viewer = Viewer {
         handle,
         camera: Camera::default(),
@@ -218,16 +217,17 @@ fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
         toolbar: toolbar::State::default(),
         cube_hover: None,
         cube_dragging: false,
-        document,
+        source,
+        document: None,
     };
     let app = macos::configure(app, &viewer)
         .with_state(viewer)
         .compositor(Renderer::default());
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    Ok(WindowSpec::from_app(format!("document-{id}"), app))
+    WindowSpec::from_app(format!("document-{id}"), app)
 }
 
-fn main() -> ExitCode {
+fn main() -> io::Result<ExitCode> {
     // Bound concurrent OpenCascade scratch space across all windows. The 400-part
     // assembly benchmark plateaued at 12 workers on a 20-core M1 Ultra.
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
@@ -237,21 +237,12 @@ fn main() -> ExitCode {
         .expect("Initialize model import workers");
 
     let mut windows = Vec::new();
-    let mut status = ExitCode::SUCCESS;
-    for path in env::args_os().skip(1).map(PathBuf::from) {
-        match window(Some(&path)) {
-            Ok(spec) => windows.push(spec),
-            Err(error) => {
-                eprintln!("facet: {}: {error}", path.display());
-                status = ExitCode::FAILURE;
-            }
-        }
+    for path in env::args_os().skip(1) {
+        let path = std::path::absolute(path)?;
+        windows.push(window(Some(Reload::new(path, true))));
     }
     if windows.is_empty() {
-        if status == ExitCode::FAILURE {
-            return status;
-        }
-        windows.push(window(None).unwrap());
+        windows.push(window(None));
     }
     if let Err(error) = rune::set_app_icon_choice(rune::AppIcon::Pair {
         light: include_bytes!(concat!(env!("OUT_DIR"), "/Default.png")).to_vec(),
@@ -260,5 +251,9 @@ fn main() -> ExitCode {
         eprintln!("facet: {error}");
     }
     rune::run_windows_with_args(Default::default(), [], move |_| windows);
-    status
+    Ok(if reload::cli_failed() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }

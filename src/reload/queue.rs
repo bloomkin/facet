@@ -2,7 +2,11 @@
 //! Rayon workers stay available to tessellate parts, never waiting on a permit.
 use super::WORKERS;
 use crate::{Viewer, mesh::Mesh};
-use notify::{RecursiveMode, Watcher};
+use notify::{
+    EventKind::{Access, Modify},
+    RecursiveMode, Watcher,
+    event::ModifyKind::Metadata,
+};
 use rune::AppHandle;
 use std::{
     collections::HashMap,
@@ -23,6 +27,7 @@ pub(super) enum Command {
     Close(usize),
     Changed(notify::Event),
     Finished(usize, io::Result<Mesh>),
+    Reclaim,
 }
 
 static QUEUE: LazyLock<mpsc::Sender<Command>> = LazyLock::new(|| {
@@ -57,7 +62,9 @@ impl Job {
         let path = self.path.clone();
         let capacity = self.capacity;
         WORKERS.spawn_fifo(move || {
-            let result = Mesh::load(&path, capacity, &cancel);
+            // An unhandled panic in detached Rayon work aborts the process.
+            let result = std::panic::catch_unwind(|| Mesh::load(&path, capacity, &cancel))
+                .unwrap_or_else(|_| Err(io::Error::other("Model import panicked")));
             send(Command::Finished(id, result));
         });
     }
@@ -101,7 +108,14 @@ fn run(rx: mpsc::Receiver<Command>) {
         };
         match command {
             Command::Open(id, path, handle) => {
-                // Register the parent before parsing. Atomic saves replace the file.
+                // FSEvents keys watches by canonical directory. Keep the final
+                // component intact so atomic saves and replaced links still match.
+                let path = match (path.parent(), path.file_name()) {
+                    (Some(parent), Some(file)) => {
+                        parent.canonicalize().map(|p| p.join(file)).unwrap_or(path)
+                    }
+                    _ => path,
+                };
                 if let Some(parent) = path.parent()
                     && !jobs.values().any(|j| j.path.parent() == Some(parent))
                     && let Some(watcher) = &mut watcher
@@ -119,36 +133,45 @@ fn run(rx: mpsc::Receiver<Command>) {
                         running: None,
                     },
                 );
+                continue;
             }
             Command::Retry(id) => {
-                if let Some(job) = jobs.get_mut(&id) {
+                if let Some(job) = jobs.get_mut(&id)
+                    && job.running.is_none()
+                {
                     job.due = Some(Instant::now());
                 }
+                continue;
             }
             Command::Changed(event) => {
+                let rescan = event.need_rescan();
+                if !rescan && matches!(event.kind, Access(_) | Modify(Metadata(_))) {
+                    continue;
+                }
                 for job in jobs.values_mut() {
-                    if event.need_rescan() || event.paths.contains(&job.path) {
+                    if rescan || event.paths.contains(&job.path) {
                         job.cancel();
                         job.due = Some(Instant::now() + Duration::from_millis(180));
                     }
                 }
+                continue;
             }
             Command::Finished(id, result) => {
                 active -= 1;
                 if let Some(job) = jobs.get_mut(&id) {
                     job.running = None;
-                    if job.due.is_none() {
-                        if let Ok(mesh) = &result {
-                            job.capacity = mesh.vertex_capacity();
-                        }
-                        job.handle
-                            .update(move |viewer, tx| viewer.imported(result, tx));
+                    if job.due.is_some() {
+                        continue; // A newer save superseded this result.
                     }
-                }
-                // Let overlapping imports reuse each other's scratch allocations.
-                // Only the coordinator waits for the workers, never the UI.
-                if active == 0 {
-                    super::memory::release();
+                    if let Ok(mesh) = &result {
+                        job.capacity = mesh.vertex_capacity();
+                    }
+                    job.handle.update(move |viewer, tx| {
+                        viewer.imported(result, tx);
+                        // Let the UI drop the previous mesh before reclaiming pages.
+                        send(Command::Reclaim);
+                    });
+                    continue;
                 }
             }
             Command::Close(id) => {
@@ -162,6 +185,11 @@ fn run(rx: mpsc::Receiver<Command>) {
                     }
                 }
             }
+            Command::Reclaim => {}
+        }
+        // Only the coordinator waits for the workers, never the UI.
+        if active == 0 {
+            super::memory::release();
         }
     }
 }

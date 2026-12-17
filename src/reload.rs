@@ -85,6 +85,7 @@ impl Viewer {
         let name = source.name();
         match result {
             Ok(mesh) => {
+                source.error = None;
                 let mesh = std::sync::Arc::new(mesh);
                 tx.set_title(name);
                 if let Some(doc) = &mut self.document {

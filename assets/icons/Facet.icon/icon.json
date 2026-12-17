@@ -1,0 +1,28 @@
+{
+  "fill": "automatic",
+  "groups": [{
+    "layers": [
+      {
+        "image-name": "light.svg",
+        "name": "Light",
+        "glass": false,
+        "opacity-specializations": [
+          {"value": 1},
+          {"appearance": "dark", "value": 0}
+        ]
+      },
+      {
+        "image-name": "dark.svg",
+        "name": "Dark",
+        "glass": false,
+        "opacity-specializations": [
+          {"value": 0},
+          {"appearance": "dark", "value": 1}
+        ]
+      }
+    ],
+    "specular": false,
+    "translucency": {"enabled": false, "value": 0.5}
+  }],
+  "supported-platforms": {"squares": ["macOS"]}
+}

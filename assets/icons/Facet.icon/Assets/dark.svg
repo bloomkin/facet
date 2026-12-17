@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="8 8 112 112">
+  <title>Facet app icon (dark)</title>
+  <defs>
+    <linearGradient id="tile" x2=".28" y2="1">
+      <stop stop-color="#2b2838"/>
+      <stop offset="1" stop-color="#17161f"/>
+    </linearGradient>
+    <linearGradient id="pink" gradientUnits="userSpaceOnUse" x1="34" y1="28" x2="53" y2="105.5">
+      <stop stop-color="#ff96d0"/>
+      <stop offset="1" stop-color="#ff7a9b"/>
+    </linearGradient>
+    <clipPath id="cut"><path d="M44 31H84Q88 31 91 35L104 52Q107 56 103 61L69 101Q64 107 59 101L25 61Q21 56 24 52L37 35Q40 31 44 31Z"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" fill="url(#tile)"/>
+  <path d="M44 31H84Q88 31 91 35L104 52Q107 56 103 61L69 101Q64 107 59 101L25 61Q21 56 24 52L37 35Q40 31 44 31Z" fill="url(#pink)"/>
+  <g clip-path="url(#cut)">
+    <path d="M20 56L38 50 64 109Z" fill="#ffb5d8"/>
+    <path d="M108 56L90 50 64 109Z" fill="#d64f8b"/>
+    <path d="M20 56L40 30 38 50Z" fill="#ffdeee"/>
+    <path d="M108 56L88 30 90 50Z" fill="#ff93c4"/>
+    <path d="M40 30H88L90 50H41Z" fill="#ee65a2"/>
+    <path d="M40 30H64L38 50Z" fill="#ff93c4"/>
+    <path d="M38 50L64 30 90 50Z" fill="#ffbddd"/>
+  </g>
+  <g fill="#291e32">
+    <ellipse cx="53" cy="63" rx="7.5" ry="8.5"/>
+    <ellipse cx="75" cy="63" rx="7.5" ry="8.5"/>
+  </g>
+  <g fill="#fff1fa">
+    <circle cx="55" cy="60.5" r="2.3"/>
+    <circle cx="77" cy="60.5" r="2.3"/>
+  </g>
+</svg>

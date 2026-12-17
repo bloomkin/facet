@@ -128,6 +128,9 @@ pub fn view(viewer: &Viewer, dark: bool) -> El {
             if drag.cancelled() {
                 return;
             }
+            if crate::toolbar::dismiss(viewer) {
+                tx.instant();
+            }
             if drag.data == 0.0 && drag.dx.hypot(drag.dy) < 4.0 {
                 if drag.phase == Phase::Up
                     && let Some(direction) =

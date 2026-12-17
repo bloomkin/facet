@@ -65,10 +65,15 @@ impl Compositor<Viewer> for Renderer {
                 .get_or_insert_with(|| Lines::new(frame.device, mesh));
         }
         let (width, height) = frame.size;
+        // Fit above the toolbar, but still draw beneath it while panning and zooming.
+        let inset = crate::toolbar::BOTTOM_INSET * frame.rt.env().scale;
+        let available = (height as f32 - inset).max(1.0);
+        let fraction = available / height as f32;
+        let viewport = glam::Mat4::from_translation(glam::Vec3::Y * (1.0 - fraction))
+            * glam::Mat4::from_scale(glam::Vec3::new(1.0, fraction, 1.0));
+        let projection = viewport * camera.view_projection(width as f32 / available);
         let uniforms = Uniforms {
-            view_projection: camera
-                .view_projection(width as f32 / height as f32)
-                .to_cols_array(),
+            view_projection: projection.to_cols_array(),
             eye: camera.eye().to_array(),
             srgb: frame.format.is_srgb() as u32,
             back: camera.back().to_array(),

@@ -1,5 +1,7 @@
 mod icons;
 
+pub const BOTTOM_INSET: f32 = 64.0;
+
 use crate::{
     Mode, Viewer,
     camera::View,
@@ -207,7 +209,7 @@ pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
             Action::Panel(Panel::Info),
         ));
     let mut overlay = row()
-        .absolute(0.0, height - 64.0)
+        .absolute(0.0, height - BOTTOM_INSET)
         .w_full()
         .h(46.0)
         .center()

@@ -116,7 +116,7 @@ fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
 
 fn viewport(cx: &Cx<Viewer>) -> El {
     let (width, height) = cx.window_size();
-    let span = width.min(height).max(1.0);
+    let span = width.min(height - toolbar::BOTTOM_INSET).max(1.0);
 
     el().w_full()
         .h_full()

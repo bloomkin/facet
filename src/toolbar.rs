@@ -58,6 +58,8 @@ pub fn key(viewer: &mut Viewer, key: &str) -> bool {
         "1" => Action::Mode(Mode::Solid),
         "2" => Action::Mode(Mode::Edges),
         "3" => Action::Mode(Mode::Wireframe),
+        "v" | "V" => Action::Panel(Panel::Views),
+        "c" | "C" => Action::Panel(Panel::Colors),
         "i" | "I" => Action::Panel(Panel::Info),
         _ => return false,
     };
@@ -150,7 +152,7 @@ pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
     let mut fit = t.button(&icons::FIT, "Fit model (F)", false, Action::Fit);
     let mut views = t.button(
         &icons::VIEWS,
-        "Standard views",
+        "Standard views (V)",
         panel == Some(Panel::Views),
         Action::Panel(Panel::Views),
     );
@@ -198,7 +200,7 @@ pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
         .child(t.button(&icons::AXES, "Axes (A)", d.axes, Action::Axes))
         .child(t.button(
             &icons::PALETTE,
-            "Colors",
+            "Colors (C)",
             panel == Some(Panel::Colors),
             Action::Panel(Panel::Colors),
         ))

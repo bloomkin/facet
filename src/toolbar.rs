@@ -1,6 +1,10 @@
 mod icons;
 
-use crate::{Mode, Viewer, camera::View, mesh::MeshInfo};
+use crate::{
+    Mode, Viewer,
+    camera::View,
+    mesh::{MeshInfo, Units},
+};
 use rune::{Align, Color, Cx, El, Icon, Side, TextStyle, Tx, col, el, icon, row, spacer, text};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -45,6 +49,7 @@ impl Action {
 
 pub fn key(viewer: &mut Viewer, key: &str) -> bool {
     let action = match key {
+        "f" | "F" => Action::Fit,
         "p" | "P" => Action::Projection,
         "g" | "G" => Action::Grid,
         "a" | "A" => Action::Axes,
@@ -164,7 +169,7 @@ pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
     if width >= 580.0 {
         fit = fit.child(caption("Fit", t.foreground));
         views = views.child(caption("Views", t.foreground));
-        projection = projection.child(caption(
+        projection = projection.w(124.0).child(caption(
             if ortho { "Orthographic" } else { "Perspective" },
             t.foreground,
         ));
@@ -330,7 +335,10 @@ fn colors(t: &Theme, viewer: &Viewer) -> El {
 
 fn information(t: &Theme, info: MeshInfo) -> El {
     let mut panel = col().w(220.0).padding(15.0).gap(8.0);
-    let unit = if info.millimeters { " mm" } else { " units" };
+    let unit = match info.units {
+        Units::Millimeters => " mm",
+        Units::Unspecified => " units",
+    };
     let mut count = info.triangles.to_string();
     for i in (1..count.len()).rev().skip(2).step_by(3) {
         count.insert(i, ',');

@@ -44,22 +44,46 @@ impl Compositor<Viewer> for Renderer {
             frame.draw_ui();
             return;
         };
-        if self.revision != doc.revision
-            && let Some(scene) = &mut self.scene
-        {
-            scene.vertices = vertex_buffer(frame.device, &doc.mesh);
-            scene.edges = None;
-        }
-        self.revision = doc.revision;
         let mesh = &doc.mesh;
         let vertex_count = mesh.vertices.len() as u32;
+        let min_z = mesh.min_z;
+        let changed = self.scene.is_some() && self.revision != doc.revision;
         let scene = self.scene.get_or_insert_with(|| Scene::new(frame, mesh));
+        if changed {
+            scene.vertices = vertex_buffer(frame.device, mesh);
+        }
+        self.revision = doc.revision;
         if scene.targets.size != frame.size {
             scene.targets = Targets::new(frame);
         }
-
-        let camera = &frame.rt.state.camera;
         let display = frame.rt.state.display;
+        if display.mode != Mode::Solid {
+            if changed || scene.edges.is_none() {
+                let (indices, features) = edges::indices(&mesh.vertices);
+                let bytes = bytemuck::cast_slice(&indices);
+                let buffer = match scene.edges.take() {
+                    Some(lines) if lines.buffer.size() >= bytes.len() as u64 => {
+                        frame.write_buffer(&lines.buffer, 0, bytes);
+                        lines.buffer
+                    }
+                    _ => frame
+                        .device
+                        .create_buffer_init(&gpu::util::BufferInitDescriptor {
+                            label: Some("Model edges"),
+                            contents: bytes,
+                            usage: gpu::BufferUsages::INDEX | gpu::BufferUsages::COPY_DST,
+                        }),
+                };
+                scene.edges = Some(Lines {
+                    buffer,
+                    features,
+                    all: indices.len() as u32,
+                });
+            }
+        } else if changed {
+            scene.edges = None;
+        }
+        let camera = &frame.rt.state.camera;
         let background = display.background.unwrap_or(if frame.rt.env().system_dark {
             [0.016, 0.019, 0.024]
         } else {
@@ -67,11 +91,6 @@ impl Compositor<Viewer> for Renderer {
         });
         let light = glam::Vec3::from(background).dot(glam::Vec3::new(0.213, 0.715, 0.072)) > 0.35;
         let wire = display.mode == Mode::Wireframe;
-        if display.mode != Mode::Solid {
-            scene
-                .edges
-                .get_or_insert_with(|| Lines::new(frame.device, mesh));
-        }
         let (width, height) = frame.size;
         // Fit above the toolbar, but still draw beneath it while panning and zooming.
         let inset = crate::toolbar::BOTTOM_INSET * frame.rt.env().scale;
@@ -94,7 +113,7 @@ impl Compositor<Viewer> for Renderer {
             } else {
                 [0.008, 0.012, 0.022]
             },
-            min_z: mesh.min_z,
+            min_z,
             grid: background.map(|c| if light { c * 0.68 } else { c + 0.07 }),
             half_grid: 12,
             background,
@@ -214,22 +233,6 @@ struct Lines {
     buffer: gpu::Buffer,
     features: u32,
     all: u32,
-}
-
-impl Lines {
-    fn new(device: &gpu::Device, mesh: &Mesh) -> Self {
-        let (indices, features) = edges::indices(&mesh.vertices);
-        let buffer = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
-            label: Some("Model edges"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: gpu::BufferUsages::INDEX,
-        });
-        Self {
-            buffer,
-            features,
-            all: indices.len() as u32,
-        }
-    }
 }
 
 fn vertex_buffer(device: &gpu::Device, mesh: &Mesh) -> gpu::Buffer {

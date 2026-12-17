@@ -54,6 +54,7 @@ pub(super) fn index(
     );
     // Each leaf references one group. Expand it to that group's triangle IDs.
     for leaf in tree.nodes.iter_mut().filter(|n| n.is_leaf()) {
+        debug_assert_eq!(leaf.prim_count, 1);
         let start = tree.primitive_indices[leaf.first_index as usize] as usize * LEAF;
         leaf.first_index = start as u32;
         leaf.prim_count = LEAF.min(keys.len() - start) as u32;

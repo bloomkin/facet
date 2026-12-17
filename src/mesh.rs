@@ -178,6 +178,14 @@ impl MeshBuilder {
             .map(|v| offset(v).length_squared())
             .reduce(|| 0.0, f64::max)
             .sqrt();
+        // Finite model coordinates can still overflow when their differences
+        // are stored as f32. Never feed an invalid normalization into the BVH.
+        if !radius.is_finite() || radius == 0.0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid model extent",
+            ));
+        }
         vertices
             .as_mut_slice()
             .par_iter_mut()

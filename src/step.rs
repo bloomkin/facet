@@ -13,9 +13,9 @@ pub fn read(
     let solids = Solid::read_step(&mut input, Default::default()).map_err(invalid)?;
     check_cancelled(cancelled)?;
     let mut builder = MeshBuilder::with_capacity(vertex_capacity)?;
-    let mesh = |solid: Solid| {
+    let mesh = |solid: &Solid| {
         check_cancelled(cancelled)?;
-        let mut mesh = Solid::mesh([&solid], Default::default()).map_err(invalid)?;
+        let mut mesh = Solid::mesh([solid], Default::default()).map_err(invalid)?;
         // Facet derives outlines from triangles, so discard OCCT's edge polylines.
         mesh.edges = Vec::new();
         Ok(mesh)
@@ -27,10 +27,10 @@ pub fn read(
         }
         Ok(())
     };
-    let mut solids = solids.into_iter();
-    if solids.len() == 1 {
-        pack(solids.map(mesh).collect())?;
+    if let [solid] = solids.as_slice() {
+        append(&mut builder, mesh(solid)?)?;
     } else {
+        let mut solids = solids.into_iter();
         let mut pending = Vec::new();
         while solids.len() > 0 {
             check_cancelled(cancelled)?;
@@ -48,7 +48,7 @@ pub fn read(
             // Pack in file order while the next batch tessellates.
             let (packed, next) = rayon::join(
                 || pack(pending),
-                || batch.into_par_iter().map(mesh).collect(),
+                || batch.into_par_iter().map(|solid| mesh(&solid)).collect(),
             );
             packed?;
             pending = next;

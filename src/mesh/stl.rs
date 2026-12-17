@@ -175,6 +175,12 @@ endsolid\r\n",
         bytes.extend_from_slice(&[0, 0]);
         assert_eq!(parse(&bytes).unwrap().info.triangles, 1);
         assert!(parse(&bytes[..bytes.len() - 1]).is_err());
+        bytes[96..100].copy_from_slice(&(-2e38f32).to_le_bytes());
+        bytes[108..112].copy_from_slice(&2e38f32.to_le_bytes());
+        assert_eq!(
+            parse(&bytes).err().unwrap().kind(),
+            io::ErrorKind::InvalidData
+        );
         bytes[96..100].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(parse(&bytes).is_err());
         let ascii = "solid part\r\nfacet normal 0 0 1\r\nouter loop\r\nvertex 0 0 0\r\nvertex 1 0 0\r\nvertex 0 1 0\r\nendloop\r\nendfacet\r\nendsolid part\r\n";

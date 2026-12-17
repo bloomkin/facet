@@ -1,22 +1,24 @@
-# Facet
+<p align="center">
+  <img src="assets/banner.webp" alt="Facet" width="100%">
+</p>
 
-Facet is a macOS 3D viewer built with Rust, Rune and Metal. It opens binary and ASCII STL files and STEP solids (`.step` or `.stp`). STEP assemblies appear as a single model with part placements and available face and body colors.
+<p align="center">
+  A lightweight STL and STEP viewer for macOS.
+</p>
 
-## Run
+## Install
 
-Install Rust and select Xcode 26 or newer with Icon Composer. The first build downloads prebuilt Open CASCADE libraries from GitHub through Cadrum.
+1. Download the `.dmg` under **Assets** on the [latest Facet release](https://github.com/timwedde/facet/releases/latest).
+2. Open the DMG and drag **Facet** into **Applications**.
+3. Open **Facet** from Applications.
 
-```sh
-cargo run --release
-cargo run --release -- part.stl assembly.step
-```
+Facet requires a Mac with Apple silicon running macOS 12 or later. To build it locally, see the [build instructions](packaging/macos/RELEASING.md).
 
-Run `packaging/macos/package.sh` to build the locally signed `target/release/Facet.app`. While Facet runs, its Dock icon follows the system’s light or dark appearance. Finder uses the native bundle icon.
+After installing, choose **Facet → Check for Updates…** to check for a new version.
 
-## Open and inspect models
+## Features
 
-Launch without a path to choose files. Each model opens in a separate window titled with its filename. Press **⌘O** or choose **File → Open Recent** to open more. You can also use Finder’s **Open With** menu or drop files onto the app’s Dock icon or a model window.
-
-Drag to orbit. Shift-drag or scroll with two fingers to pan. Pinch or use the mouse wheel to zoom. Press **F** to reset the camera and fit the model.
-
-Save or replace a file at the same path to reload it without moving the camera. If a reload fails, Facet keeps the last valid model on screen and shows a warning in the window title.
+- **STL and STEP support** for binary and ASCII STL files, STEP solids and assemblies, including part positions and face colors.
+- **Separate windows** for each model. Press **⌘O** to open files or drop them onto a window or the Dock icon.
+- **Mouse and trackpad controls** to inspect a model. Drag to orbit, Shift-drag or scroll with two fingers to pan, and pinch or use the mouse wheel to zoom. Press **F** to fit the model.
+- **Live reload** keeps your camera in place when you save a file. If a save fails to load, the last valid model stays visible.

@@ -4,10 +4,7 @@ mod pipelines;
 use pipelines::Pipelines;
 use std::{cell::RefCell, rc::Rc};
 
-use crate::{
-    Mode, Viewer,
-    mesh::{Mesh, Vertex},
-};
+use crate::{Mode, Viewer, mesh::Vertex};
 use rune::{
     Compositor, Frame,
     wgpu::{self as gpu, util::DeviceExt},
@@ -80,23 +77,15 @@ impl Compositor<Viewer> for Renderer {
                     .insert(Scene::new(frame, texture.is_some(), doc.bindings.clone())),
             };
             if texture.is_none() {
-                scene.native_vertices =
-                    Some(vertex_buffer(frame, mesh, scene.native_vertices.take()));
+                scene.native_vertices = Some(upload(
+                    frame,
+                    scene.native_vertices.take(),
+                    gpu::BufferUsages::VERTEX,
+                    bytemuck::cast_slice(&mesh.vertices),
+                ));
             }
-            let layout = scene.pipelines.solid.get_bind_group_layout(0);
-            scene.bindings.replace(Some(bindings(
-                frame.device,
-                &layout,
-                &scene.uniforms,
-                texture.as_ref(),
-            )));
-            self.warming = None;
-        }
-        let scene = self.scene.as_mut().unwrap();
-        if scene.targets.size != frame.size {
-            scene.targets = Targets::new(frame);
-        }
-        if upload_mesh {
+            let group = bindings(frame.device, scene, texture.as_ref());
+            scene.bindings.replace(Some(group));
             scene.triangles = (!mesh.indices.is_empty()).then(|| {
                 upload(
                     frame,
@@ -105,11 +94,13 @@ impl Compositor<Viewer> for Renderer {
                     bytemuck::cast_slice(&mesh.indices),
                 )
             });
-            scene.edges.invalidate(display.mode == Mode::Edges);
+            self.warming = None;
         }
-        if display.mode == Mode::Edges {
-            scene.edges.prepare(frame, mesh);
+        let scene = self.scene.as_mut().unwrap();
+        if scene.targets.size != frame.size {
+            scene.targets = Targets::new(frame);
         }
+        scene.edges.prepare(frame, mesh, upload_mesh);
         let min_z = mesh.min_z;
         let vertex_count = (mesh.info.triangles * 3) as u32;
         let camera = &frame.rt.state.camera;
@@ -284,39 +275,29 @@ fn upload(
         })
 }
 
-fn vertex_buffer(
-    frame: &Frame<'_, Viewer>,
-    mesh: &Mesh,
-    previous: Option<gpu::Buffer>,
-) -> gpu::Buffer {
-    upload(
-        frame,
-        previous,
-        gpu::BufferUsages::VERTEX,
-        bytemuck::cast_slice(&mesh.vertices),
-    )
-}
-
 fn bindings(
     device: &gpu::Device,
-    layout: &gpu::BindGroupLayout,
-    uniforms: &gpu::Buffer,
+    scene: &Scene,
     texture: Option<&gpu::TextureView>,
 ) -> gpu::BindGroup {
-    let mut entries = vec![gpu::BindGroupEntry {
+    let camera = gpu::BindGroupEntry {
         binding: 0,
-        resource: uniforms.as_entire_binding(),
-    }];
-    if let Some(view) = texture {
-        entries.push(gpu::BindGroupEntry {
-            binding: 1,
-            resource: gpu::BindingResource::TextureView(view),
-        });
-    }
+        resource: scene.uniforms.as_entire_binding(),
+    };
+    let entries: &[_] = match texture {
+        None => &[camera],
+        Some(view) => &[
+            camera,
+            gpu::BindGroupEntry {
+                binding: 1,
+                resource: gpu::BindingResource::TextureView(view),
+            },
+        ],
+    };
     device.create_bind_group(&gpu::BindGroupDescriptor {
         label: None,
-        layout,
-        entries: &entries,
+        layout: &scene.pipelines.solid.get_bind_group_layout(0),
+        entries,
     })
 }
 

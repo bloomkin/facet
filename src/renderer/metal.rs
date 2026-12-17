@@ -1,4 +1,4 @@
-use rune::wgpu as gpu;
+use rune::wgpu::{self as gpu, TextureFormat as F, TextureUsages as Usage};
 use rune_objc::metal::{
     MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
 };
@@ -8,12 +8,8 @@ use super::SAMPLES;
 
 // Color resolves to Rune's target. Depth and the multisampled color are
 // discarded at pass end, so both can stay entirely in Apple GPU tile memory.
-pub(super) fn attachment(
-    device: &gpu::Device,
-    (width, height): (u32, u32),
-    format: gpu::TextureFormat,
-) -> gpu::TextureView {
-    use gpu::TextureFormat as F;
+pub(super) fn attachment(device: &gpu::Device, size: (u32, u32), format: F) -> gpu::TextureView {
+    let (width, height) = size;
     let descriptor = MTLTextureDescriptor::new();
     descriptor.set_texture_type(MTLTextureType::Type2DMultisample);
     descriptor.set_pixel_format(match format {
@@ -38,20 +34,7 @@ pub(super) fn attachment(
         .raw_metal_device()
         .new_texture_with_descriptor(&descriptor)
         .expect("Create memoryless Metal attachment");
-    let desc = gpu::TextureDescriptor {
-        label: None,
-        size: gpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: SAMPLES,
-        dimension: gpu::TextureDimension::D2,
-        format,
-        usage: gpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    };
+    let desc = texture(size, format, SAMPLES, Usage::RENDER_ATTACHMENT);
     device
         .texture_from_metal(raw, &desc, Arc::new(()))
         .create_view(&Default::default())
@@ -115,23 +98,33 @@ pub(super) fn vertices(
         ];
         Retained::from_retained(ptr)?
     };
-    let desc = gpu::TextureDescriptor {
-        label: Some("Model vertices"),
-        size: gpu::Extent3d {
-            width: width as u32,
-            height: height as u32,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: gpu::TextureDimension::D2,
-        format: gpu::TextureFormat::Rgba32Uint,
-        usage: gpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    };
+    let size = (width as u32, height as u32);
+    let desc = texture(size, F::Rgba32Uint, 1, Usage::TEXTURE_BINDING);
     Some(
         device
             .texture_from_metal(raw, &desc, vertices.clone())
             .create_view(&Default::default()),
     )
+}
+
+fn texture(
+    (width, height): (u32, u32),
+    format: F,
+    sample_count: u32,
+    usage: Usage,
+) -> gpu::TextureDescriptor<'static> {
+    gpu::TextureDescriptor {
+        label: None,
+        size: gpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: gpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    }
 }

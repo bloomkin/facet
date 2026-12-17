@@ -34,18 +34,18 @@ impl Pipelines {
     }
 
     fn new(device: &gpu::Device, format: gpu::TextureFormat, shared: bool) -> Self {
-        let mut entries = vec![gpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: gpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: gpu::BindingType::Buffer {
-                ty: gpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
+        let entries = [
+            gpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: gpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: gpu::BindingType::Buffer {
+                    ty: gpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
             },
-            count: None,
-        }];
-        if shared {
-            entries.push(gpu::BindGroupLayoutEntry {
+            gpu::BindGroupLayoutEntry {
                 binding: 1,
                 visibility: gpu::ShaderStages::VERTEX,
                 ty: gpu::BindingType::Texture {
@@ -54,11 +54,11 @@ impl Pipelines {
                     multisampled: false,
                 },
                 count: None,
-            });
-        }
+            },
+        ];
         let layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
             label: None,
-            entries: &entries,
+            entries: if shared { &entries } else { &entries[..1] },
         });
 
         let shader = device

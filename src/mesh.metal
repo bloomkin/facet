@@ -19,7 +19,7 @@ struct Uniforms {
 
 float4 output_color(float3 rgb, uint srgb) {
     if (srgb) return float4(rgb, 1.0);
-    float3 encoded = 1.055 * pow(rgb, float3(1.0 / 2.4)) - 0.055;
+    float3 encoded = 1.055 * pow(max(rgb, 0.0), float3(1.0 / 2.4)) - 0.055;
     return float4(select(encoded, rgb * 12.92, rgb <= float3(0.0031308)), 1.0);
 }
 
@@ -118,7 +118,7 @@ vertex Line shared_edge(uint id [[vertex_id]], Stream data [[texture(0)]], const
     // Only the first three words are needed for an outline or wireframe.
     uint word = id * 7u;
     uint4 a = texel(data, word / 4u);
-    uint4 b = texel(data, word / 4u + 1u);
+    uint4 b = word % 4u > 1u ? texel(data, word / 4u + 1u) : uint4(0);
     uint3 xyz;
     switch (word % 4u) {
         case 0: xyz = a.xyz; break;

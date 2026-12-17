@@ -21,16 +21,19 @@ pub(super) struct Outlines {
 }
 
 impl Outlines {
-    pub fn invalidate(&mut self, visible: bool) {
-        self.job = None;
-        self.count = None;
-        if !visible {
-            self.buffer = None;
+    pub fn prepare(&mut self, frame: &Frame<'_, Viewer>, mesh: &Mesh, changed: bool) {
+        let visible = frame.rt.state.display.mode == crate::Mode::Edges;
+        if changed || !visible {
+            // Drop pending CPU work, but keep uploaded outlines for quick toggles.
+            self.job = None;
         }
-    }
-
-    pub fn prepare(&mut self, frame: &Frame<'_, Viewer>, mesh: &Mesh) {
-        if self.count.is_some() {
+        if changed {
+            self.count = None;
+            if !visible {
+                self.buffer = None;
+            }
+        }
+        if !visible || self.count.is_some() {
             return;
         }
         let job = self
@@ -165,17 +168,23 @@ fn outlines(
             }
             Ok::<(), io::Error>(())
         })?;
-    let mut marks = MmapMut::map_anon(n)?;
+    // Each side has a unique ID, so count retained edges as we mark them.
+    let mut bits = MmapMut::map_anon(n.div_ceil(64) * size_of::<u64>())?;
+    let marks: &mut [u64] = bytemuck::cast_slice_mut(&mut bits);
+    let mut count = 0;
     for &[_, id] in sides.iter() {
         if id != SKIP {
-            marks[id as usize] = 1;
+            marks[id as usize / 64] |= 1 << (id % 64);
+            count += 1;
         }
     }
     drop(storage);
     // Preserve triangle order for reproducible output and nearby vertex fetches.
-    let mut lines = Indices::new(marks.iter().filter(|&&m| m != 0).count() * 2)?;
-    for (id, &mark) in marks.iter().enumerate() {
-        if mark != 0 {
+    let mut lines = Indices::new(count * 2)?;
+    for (word, mut mask) in marks.iter().copied().enumerate() {
+        while mask != 0 {
+            let id = word * 64 + mask.trailing_zeros() as usize;
+            mask &= mask - 1;
             for index in edge(indices, id) {
                 lines.push(index)?;
             }

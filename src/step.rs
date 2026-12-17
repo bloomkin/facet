@@ -7,24 +7,43 @@ pub fn read(mut input: impl io::Read, vertex_capacity: usize) -> io::Result<Mesh
     let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     let solids = Solid::read_step(&mut input, Default::default()).map_err(invalid)?;
     let mut builder = MeshBuilder::with_capacity(vertex_capacity)?;
-    if let [solid] = solids.as_slice() {
-        append(
-            &mut builder,
-            Solid::mesh([solid], Default::default()).map_err(invalid)?,
-        )?;
-    } else {
-        // Placed instances may share mutable OpenCascade triangulations. Deep-copy
-        // before parallel meshing and bound temporary geometry to one batch.
-        for batch in solids.chunks(rayon::current_num_threads()) {
-            let meshes: Vec<_> = batch
-                .to_vec()
-                .into_par_iter()
-                .map(|solid| Solid::mesh([&solid], Default::default()))
-                .collect();
-            for mesh in meshes {
-                append(&mut builder, mesh.map_err(invalid)?)?;
-            }
+    let mesh = |solid: Solid| {
+        let mut mesh = Solid::mesh([&solid], Default::default()).map_err(invalid)?;
+        // Facet derives outlines from triangles, so discard OCCT's edge polylines.
+        mesh.edges = Vec::new();
+        Ok(mesh)
+    };
+    let mut pack = |batch: Vec<io::Result<cadrum::Mesh>>| -> io::Result<()> {
+        for item in batch {
+            append(&mut builder, item?)?;
         }
+        Ok(())
+    };
+    let mut solids = solids.into_iter();
+    if solids.len() == 1 {
+        pack(solids.map(mesh).collect())?;
+    } else {
+        let mut pending = Vec::new();
+        while solids.len() > 0 {
+            // Drop originals as each batch is consumed.
+            #[expect(
+                clippy::map_clone,
+                reason = "Placed solids can share mutable OCCT triangulations and need deep copies before parallel meshing"
+            )]
+            let batch: Vec<_> = solids
+                .by_ref()
+                .take(rayon::current_num_threads())
+                .map(|s| s.clone())
+                .collect();
+            // Pack in file order while the next batch tessellates.
+            let (packed, next) = rayon::join(
+                || pack(pending),
+                || batch.into_par_iter().map(mesh).collect(),
+            );
+            packed?;
+            pending = next;
+        }
+        pack(pending)?;
     }
     builder.finish(Units::Millimeters)
 }

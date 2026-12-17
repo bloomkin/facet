@@ -124,3 +124,31 @@ fn turntable_crosses_both_poles_without_rolling() {
         assert!(camera.right().z.abs() < 1e-6);
     }
 }
+
+#[test]
+fn twist_rotates_about_screen_center_and_fit_keeps_the_roll() {
+    let mut camera = Camera::default();
+    camera.set_view(View::Front);
+    camera.finish_animation();
+    camera.pan(0.1, -0.2);
+    let center = camera.target();
+    let size = Vec2::new(800., 600.);
+    let point = center + Vec3::X;
+    let before = screen(&camera, size, point);
+    camera.roll(PI / 2.);
+    let after = screen(&camera, size, point);
+    assert!(after.abs_diff_eq(Vec2::new(400., 300. - (before.x - 400.)), 0.001));
+    assert!(camera.target().abs_diff_eq(center, 1e-6));
+    camera.fit();
+    camera.finish_animation();
+    assert!(camera.up().abs_diff_eq(Vec3::X, 1e-5));
+    let pivot = Vec3::new(0.2, 0., 0.3);
+    let anchor = screen(&camera, size, pivot);
+    camera.orbit_at(0.125, 0., pivot);
+    assert!(screen(&camera, size, pivot).abs_diff_eq(anchor, 0.001));
+    assert!(camera.back().z > 0.7);
+    assert!(camera.up().abs_diff_eq(Vec3::X, 1e-5));
+    camera.set_view(View::Front);
+    camera.finish_animation();
+    assert_eq!(camera.up(), Vec3::Z);
+}

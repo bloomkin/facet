@@ -186,6 +186,17 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
             motion.apply(viewer, Cursor { point, size }, event.phase, Gesture::Wheel);
             true
         })
+        .on_rotate(move |viewer: &mut Viewer, event, tx| {
+            if event.cancelled || cube::contains(Vec2::new(event.x, event.y), window) {
+                return false;
+            }
+            if event.degrees != 0. {
+                viewer.camera.roll(event.degrees.to_radians());
+                toolbar::dismiss(viewer);
+                tx.instant();
+            }
+            true
+        })
         .on_magnify(move |viewer: &mut Viewer, event, tx| {
             let point = Vec2::new(event.x, event.y);
             if event.cancelled || cube::contains(point, window) {

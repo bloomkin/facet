@@ -40,6 +40,8 @@ impl View {
 #[derive(Clone, Copy)]
 struct Pose {
     axes: Mat3,
+    // Counterclockwise model rotation about the viewing axis, in radians.
+    roll: f32,
     pivot: Vec3,
     // XY is the pivot's projection on the target plane, in camera units.
     // Z is its signed distance from that plane. Orbit changes only the axes.
@@ -67,6 +69,10 @@ fn turntable(right: Vec3, yaw: f32, elevation: f32) -> Mat3 {
 }
 
 impl Pose {
+    fn screen_axes(self) -> Mat3 {
+        self.axes * Mat3::from_rotation_z(-self.roll)
+    }
+
     fn interpolate(self, to: Self, t: f32) -> Self {
         let right = self.axes.x_axis;
         let target = to.axes.x_axis;
@@ -86,6 +92,7 @@ impl Pose {
         };
         Self {
             axes: turntable(right, yaw * t, elevation + tilt * t),
+            roll: self.roll + (to.roll - self.roll) * t,
             pivot: self.pivot.lerp(to.pivot, travel),
             offset: self.offset.lerp(to.offset, travel),
             scale,
@@ -132,6 +139,7 @@ impl Default for Camera {
             revision: 0,
             pose: Pose {
                 axes: axes(Vec3::new(1.0, -1.0, 1.0)),
+                roll: 0.,
                 pivot: Vec3::ZERO,
                 offset: Vec3::ZERO,
                 scale: Self::FIT,
@@ -205,10 +213,10 @@ impl Camera {
         self.motion = Some(Transition::new(
             self.pose,
             Pose {
-                axes: self.pose.axes,
                 pivot: Vec3::ZERO,
                 offset: Vec3::ZERO,
                 scale: Self::FIT,
+                ..self.pose
             },
         ));
     }
@@ -223,6 +231,7 @@ impl Camera {
             self.pose,
             Pose {
                 axes: axes(direction),
+                roll: 0.,
                 ..self.pose
             },
         ));
@@ -249,6 +258,7 @@ impl Camera {
         let span = ((max - min).truncate() / size).max_element() * size.min_element();
         Some(FaceFit(Pose {
             axes,
+            roll: 0.,
             pivot: axes * ((min + max) * 0.5),
             offset: Vec3::ZERO,
             scale: span * 0.5 * 1.1,
@@ -274,11 +284,11 @@ impl Camera {
     }
 
     pub fn right(&self) -> Vec3 {
-        self.pose.axes.x_axis
+        self.pose.screen_axes().x_axis
     }
 
     pub fn up(&self) -> Vec3 {
-        self.pose.axes.y_axis
+        self.pose.screen_axes().y_axis
     }
 
     // Both projection matrices have w = 1 at the target, so the intermediate
@@ -290,7 +300,7 @@ impl Camera {
     pub fn target(&self) -> Vec3 {
         let offset = self.pose.offset;
         let xy = offset.truncate() * self.depth_factor(offset.z);
-        self.pose.pivot - self.pose.axes * xy.extend(offset.z)
+        self.pose.pivot - self.pose.screen_axes() * xy.extend(offset.z)
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -324,7 +334,7 @@ impl Camera {
 
     fn anchor(&mut self, pivot: Vec3) {
         if self.pose.pivot != pivot {
-            let offset = self.pose.axes.transpose() * (pivot - self.target());
+            let offset = self.pose.screen_axes().transpose() * (pivot - self.target());
             let depth = self.depth_factor(offset.z);
             if depth < Self::NEAR / Self::DISTANCE {
                 return;
@@ -346,10 +356,26 @@ impl Camera {
         if restored {
             self.toggle_projection();
         }
+        // Map the screen drag back into the turntable's unrolled frame (Y down).
+        let Vec2 { x: dx, y: dy } = Vec2::from_angle(self.pose.roll).rotate(Vec2::new(dx, dy));
+        let axes = self.pose.axes;
         // Reverse world-axis yaw when inverted so the model still follows the drag.
-        let yaw = if self.up().z < -f32::EPSILON { dx } else { -dx };
-        self.pose.axes = turntable(self.right(), yaw * TAU, pitch(self.pose.axes) + dy * TAU);
+        let yaw = if axes.y_axis.z < -f32::EPSILON {
+            dx
+        } else {
+            -dx
+        };
+        self.pose.axes = turntable(axes.x_axis, yaw * TAU, pitch(axes) + dy * TAU);
         restored
+    }
+
+    pub fn roll(&mut self, radians: f32) {
+        self.stop();
+        // Keep the viewport center fixed even after panning or orbiting off-center.
+        self.pose.pivot = self.target();
+        self.pose.offset = Vec3::ZERO;
+        let angle = self.pose.roll + radians;
+        self.pose.roll = angle.sin().atan2(angle.cos());
     }
 
     pub fn pan(&mut self, dx: f32, dy: f32) {

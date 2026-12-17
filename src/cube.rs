@@ -3,9 +3,12 @@ use crate::{
     camera::{Camera, View},
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
-use rune::{Color, Cursor, El, LineCap, Phase, Shape, TextStyle, canvas, el, text};
+use rune::{Color, Cursor, Curve, Easing, El, LineCap, Phase, Shape, TextStyle, canvas, el, text};
 
 const SIZE: f32 = 120.0;
+const INSET: f32 = 12.0;
+const REVEAL_SIZE: f32 = SIZE + INSET + 36.0;
+const FADE: Curve = Curve::tween(0.16, Easing::EASE_IN_OUT);
 const HALF_EDGE: f32 = 33.0;
 
 fn project(camera: &Camera, p: Vec3) -> Vec2 {
@@ -102,9 +105,12 @@ pub fn view(viewer: &Viewer, dark: bool) -> El {
                 .fill(accent),
         );
     }
-    el().key("orientation-cube")
+    let cube = el()
+        .key("orientation-cube")
+        .group_opacity(if viewer.cube_dragging { 1.0 } else { 0.0 }, 1.0)
+        .group_motion(FADE, FADE)
         .size(SIZE, SIZE)
-        .pin(None, Some(12.), Some(12.), None)
+        .pin(None, Some(INSET), Some(INSET), None)
         .cursor(Cursor::Pointer)
         .child(canvas(shape).size(SIZE, SIZE))
         .child(labels)
@@ -117,6 +123,7 @@ pub fn view(viewer: &Viewer, dark: bool) -> El {
             }
         })
         .on_drag(|viewer: &mut Viewer, drag, tx| {
+            viewer.cube_dragging = drag.phase != Phase::Up;
             if drag.cancelled() {
                 return;
             }
@@ -141,5 +148,11 @@ pub fn view(viewer: &Viewer, dark: bool) -> El {
                 .orbit((drag.dx - x) / (SIZE * 2.0), (drag.dy - y) / (SIZE * 2.0));
             drag.set_data_xy([drag.dx, drag.dy]);
             viewer.cube_hover = None;
-        })
+        });
+
+    // Reveal before the pointer reaches the cube without enlarging its drag target.
+    el().size(REVEAL_SIZE, REVEAL_SIZE)
+        .pin(None, Some(0.), Some(0.), None)
+        .hover_group_pointer()
+        .child(cube)
 }

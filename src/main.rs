@@ -43,6 +43,7 @@ struct Viewer {
     display: Display,
     toolbar: toolbar::State,
     cube_hover: Option<glam::Vec3>,
+    cube_dragging: bool,
     document: Option<Document>,
 }
 
@@ -116,8 +117,7 @@ fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
     if viewer.document.is_none() {
         return root;
     }
-    root.child(viewport(cx))
-        .child(cube::view(viewer, cx.system_dark()))
+    root.child(viewport(cx).child(cube::view(viewer, cx.system_dark())))
         .child(toolbar::view(viewer, cx))
 }
 
@@ -224,6 +224,7 @@ fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
         display: Display::default(),
         toolbar: toolbar::State::default(),
         cube_hover: None,
+        cube_dragging: false,
         document,
     };
     let app = macos::configure(app.with_state(viewer).compositor(Renderer::default()));

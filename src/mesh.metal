@@ -36,8 +36,41 @@ struct Surface {
     float3 color;
 };
 
-vertex Surface vertex_main(Vertex v [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+Surface shaded(Vertex v, constant Uniforms& camera) {
     return {camera.view_projection * float4(v.position, 1.0), v.position, v.normal.xyz, v.color.xyz};
+}
+
+vertex Surface vertex_main(Vertex v [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+    return shaded(v, camera);
+}
+
+using Stream = texture2d<uint, access::read>;
+uint4 texel(Stream data, uint i) {
+    return data.read(uint2(i & 16383u, i >> 14u));
+}
+
+// Each 28-byte vertex spans two or three adjacent RGBA32 texels.
+Vertex unpack_vertex(Stream data, uint id) {
+    uint word = id * 7u;
+    uint i = word / 4u;
+    uint4 a = texel(data, i);
+    uint4 b = texel(data, i + 1);
+    uint offset = word % 4u;
+    uint4 c = offset > 1 ? texel(data, i + 2) : uint4(0);
+    uint4 head, tail;
+    switch(offset) {
+        case 0: head = a; tail = b; break;
+        case 1: head = uint4(a.yzw, b.x); tail = uint4(b.yzw, 0u); break;
+        case 2: head = uint4(a.zw, b.xy); tail = uint4(b.zw, c.xy); break;
+        default: head = uint4(a.w, b.xyz); tail = uint4(b.w, c.xyz); break;
+    }
+    float4 normal = float4(as_type<short4>(uint2(head.w, tail.x))) / 32767.0;
+    float4 color = float4(as_type<ushort4>(tail.yz)) / 65535.0;
+    return {as_type<float4>(head).xyz, normal, color};
+}
+
+vertex Surface shared_main(uint id [[vertex_id]], Stream data [[texture(0)]], constant Uniforms& camera [[buffer(0)]]) {
+    return shaded(unpack_vertex(data, id), camera);
 }
 
 fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
@@ -65,7 +98,7 @@ struct Point {
     float3 position [[attribute(0)]];
 };
 
-vertex Line edge_vertex(Point v [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+Line line_point(Point v, constant Uniforms& camera) {
     float4 clip = camera.view_projection * float4(v.position, 1.0);
     // Keep coplanar lines visible against their own surface.
     clip.z -= 0.000002 * clip.w;
@@ -75,6 +108,14 @@ vertex Line edge_vertex(Point v [[stage_in]], constant Uniforms& camera [[buffer
         color = mix(float3(camera.background), color, strength);
     }
     return {clip, color};
+}
+
+vertex Line edge_vertex(Point v [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+    return line_point(v, camera);
+}
+
+vertex Line shared_edge(uint id [[vertex_id]], Stream data [[texture(0)]], constant Uniforms& camera [[buffer(0)]]) {
+    return line_point({unpack_vertex(data, id).position}, camera);
 }
 
 vertex Line guide_vertex(uint id [[vertex_id]], constant Uniforms& camera [[buffer(0)]]) {

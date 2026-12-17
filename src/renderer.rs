@@ -41,39 +41,42 @@ impl Compositor<Viewer> for Renderer {
             frame.request_redraw();
         }
         let Some(doc) = &frame.rt.state.document else {
+            self.release_gpu();
             frame.draw_ui();
             return;
         };
         let mesh = &doc.mesh;
-        let vertex_count = mesh.vertices.len() as u32;
-        let min_z = mesh.min_z;
-        let changed = self.scene.is_some() && self.revision != doc.revision;
-        let scene = self.scene.get_or_insert_with(|| Scene::new(frame, mesh));
-        if changed {
-            scene.vertices = vertex_buffer(frame.device, mesh);
+        let display = frame.rt.state.display;
+        let changed = self.revision != doc.revision;
+        if self.scene.is_none() || changed {
+            let texture = metal::vertices(frame.device, &mesh.vertices);
+            match (&mut self.scene, texture.as_ref()) {
+                (Some(scene), Some(view)) if scene.native_vertices.is_none() => {
+                    let layout = scene.solid.get_bind_group_layout(0);
+                    scene.bindings = bindings(frame.device, &layout, &scene.uniforms, Some(view));
+                }
+                (Some(scene), None) if scene.native_vertices.is_some() => {
+                    scene.native_vertices =
+                        Some(vertex_buffer(frame, mesh, scene.native_vertices.take()));
+                }
+                // Vertex fetch determines the pipeline layout.
+                _ => self.scene = Some(Scene::new(frame, mesh, texture.as_ref())),
+            }
+            self.revision = doc.revision;
         }
-        self.revision = doc.revision;
+        let scene = self.scene.as_mut().unwrap();
         if scene.targets.size != frame.size {
             scene.targets = Targets::new(frame);
         }
-        let display = frame.rt.state.display;
         if display.mode != Mode::Solid {
             if changed || scene.edges.is_none() {
                 let (indices, features) = edges::indices(&mesh.vertices);
-                let bytes = bytemuck::cast_slice(&indices);
-                let buffer = match scene.edges.take() {
-                    Some(lines) if lines.buffer.size() >= bytes.len() as u64 => {
-                        frame.write_buffer(&lines.buffer, 0, bytes);
-                        lines.buffer
-                    }
-                    _ => frame
-                        .device
-                        .create_buffer_init(&gpu::util::BufferInitDescriptor {
-                            label: Some("Model edges"),
-                            contents: bytes,
-                            usage: gpu::BufferUsages::INDEX | gpu::BufferUsages::COPY_DST,
-                        }),
-                };
+                let buffer = upload(
+                    frame,
+                    scene.edges.take().map(|l| l.buffer),
+                    gpu::BufferUsages::INDEX,
+                    bytemuck::cast_slice(&indices),
+                );
                 scene.edges = Some(Lines {
                     buffer,
                     features,
@@ -83,6 +86,8 @@ impl Compositor<Viewer> for Renderer {
         } else if changed {
             scene.edges = None;
         }
+        let min_z = mesh.min_z;
+        let vertex_count = mesh.vertices.len() as u32;
         let camera = &frame.rt.state.camera;
         let background = display.background.unwrap_or(if frame.rt.env().system_dark {
             [0.016, 0.019, 0.024]
@@ -162,7 +167,9 @@ impl Compositor<Viewer> for Renderer {
                 pass.draw(0..6, 0..1);
             }
         }
-        pass.set_vertex_buffer(0, scene.vertices.slice(..));
+        if let Some(vertices) = &scene.native_vertices {
+            pass.set_vertex_buffer(0, vertices.slice(..));
+        }
         if !wire {
             pass.set_pipeline(&scene.solid);
             pass.draw(0..vertex_count, 0..1);
@@ -220,7 +227,7 @@ struct Scene {
     device: DeviceKey,
     format: gpu::TextureFormat,
     targets: Targets,
-    vertices: gpu::Buffer,
+    native_vertices: Option<gpu::Buffer>,
     uniforms: gpu::Buffer,
     bindings: gpu::BindGroup,
     solid: gpu::RenderPipeline,
@@ -235,51 +242,110 @@ struct Lines {
     all: u32,
 }
 
-fn vertex_buffer(device: &gpu::Device, mesh: &Mesh) -> gpu::Buffer {
-    device.create_buffer_init(&gpu::util::BufferInitDescriptor {
-        label: Some("Model triangles"),
-        contents: bytemuck::cast_slice(&mesh.vertices),
-        usage: gpu::BufferUsages::VERTEX,
+fn upload(
+    frame: &Frame<'_, Viewer>,
+    previous: Option<gpu::Buffer>,
+    usage: gpu::BufferUsages,
+    data: &[u8],
+) -> gpu::Buffer {
+    let len = data.len() as u64;
+    if let Some(buffer) = previous.filter(|b| (len..2 * len).contains(&b.size())) {
+        // Rune's direct writer preserves buffers still in use by earlier frames.
+        if !gpu::direct::try_direct().is_some_and(|write| write(&buffer, 0, data)) {
+            frame.queue.write_buffer(&buffer, 0, data);
+        }
+        return buffer;
+    }
+    frame
+        .device
+        .create_buffer_init(&gpu::util::BufferInitDescriptor {
+            label: Some("Model geometry"),
+            contents: data,
+            usage: usage | gpu::BufferUsages::COPY_DST,
+        })
+}
+
+fn vertex_buffer(
+    frame: &Frame<'_, Viewer>,
+    mesh: &Mesh,
+    previous: Option<gpu::Buffer>,
+) -> gpu::Buffer {
+    upload(
+        frame,
+        previous,
+        gpu::BufferUsages::VERTEX,
+        bytemuck::cast_slice(&mesh.vertices),
+    )
+}
+
+fn bindings(
+    device: &gpu::Device,
+    layout: &gpu::BindGroupLayout,
+    uniforms: &gpu::Buffer,
+    texture: Option<&gpu::TextureView>,
+) -> gpu::BindGroup {
+    let mut entries = vec![gpu::BindGroupEntry {
+        binding: 0,
+        resource: uniforms.as_entire_binding(),
+    }];
+    if let Some(view) = texture {
+        entries.push(gpu::BindGroupEntry {
+            binding: 1,
+            resource: gpu::BindingResource::TextureView(view),
+        });
+    }
+    device.create_bind_group(&gpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &entries,
     })
 }
 
 impl Scene {
-    fn new(frame: &Frame<'_, Viewer>, mesh: &Mesh) -> Self {
+    fn new(frame: &Frame<'_, Viewer>, mesh: &Mesh, texture: Option<&gpu::TextureView>) -> Self {
         let device = frame.device;
-        let vertices = vertex_buffer(device, mesh);
+        let native_vertices = texture.is_none().then(|| vertex_buffer(frame, mesh, None));
         let uniforms = device.create_buffer(&gpu::BufferDescriptor {
             label: Some("Camera"),
             size: size_of::<Uniforms>() as u64,
             usage: gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
-            label: None,
-            entries: &[gpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: gpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: gpu::BindingType::Buffer {
-                    ty: gpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+        let mut entries = vec![gpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: gpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: gpu::BindingType::Buffer {
+                ty: gpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }];
+        if texture.is_some() {
+            entries.push(gpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: gpu::ShaderStages::VERTEX,
+                ty: gpu::BindingType::Texture {
+                    sample_type: gpu::TextureSampleType::Uint,
+                    view_dimension: gpu::TextureViewDimension::D2,
+                    multisampled: false,
                 },
                 count: None,
-            }],
-        });
-        let bindings = device.create_bind_group(&gpu::BindGroupDescriptor {
+            });
+        }
+        let layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
             label: None,
-            layout: &layout,
-            entries: &[gpu::BindGroupEntry {
-                binding: 0,
-                resource: uniforms.as_entire_binding(),
-            }],
+            entries: &entries,
         });
+        let bindings = bindings(device, &layout, &uniforms, texture);
         let shader = device
             .create_shader_metallib(
                 Some("Facet"),
                 include_bytes!(concat!(env!("OUT_DIR"), "/mesh.metallib")),
                 &[
                     ("vertex_main", [0; 3]),
+                    ("shared_main", [0; 3]),
+                    ("shared_edge", [0; 3]),
                     ("fragment_main", [0; 3]),
                     ("edge_vertex", [0; 3]),
                     ("guide_vertex", [0; 3]),
@@ -348,11 +414,19 @@ impl Scene {
             device: frame.device_key(),
             format: frame.format,
             targets: Targets::new(frame),
-            vertices,
+            native_vertices,
             uniforms,
             bindings,
-            solid: pipeline("vertex_main", false, &buffers),
-            lines: pipeline("edge_vertex", true, &buffers),
+            solid: if texture.is_some() {
+                pipeline("shared_main", false, &[])
+            } else {
+                pipeline("vertex_main", false, &buffers)
+            },
+            lines: if texture.is_some() {
+                pipeline("shared_edge", true, &[])
+            } else {
+                pipeline("edge_vertex", true, &buffers)
+            },
             guides: pipeline("guide_vertex", true, &[]),
             edges: None,
         }

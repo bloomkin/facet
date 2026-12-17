@@ -34,14 +34,15 @@ pub fn read(
         let mut pending = Vec::new();
         while solids.len() > 0 {
             check_cancelled(cancelled)?;
-            // Drop originals as each batch is consumed.
+            // Two solids per worker let fast workers pick up more work while
+            // complex parts tessellate, with bounded temporary geometry.
             #[expect(
                 clippy::map_clone,
                 reason = "Placed solids can share mutable OCCT triangulations and need deep copies before parallel meshing"
             )]
             let batch: Vec<_> = solids
                 .by_ref()
-                .take(rayon::current_num_threads())
+                .take(2 * rayon::current_num_threads())
                 .map(|s| s.clone())
                 .collect();
             // Pack in file order while the next batch tessellates.

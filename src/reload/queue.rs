@@ -145,6 +145,11 @@ fn run(rx: mpsc::Receiver<Command>) {
                             .update(move |viewer, tx| viewer.imported(result, tx));
                     }
                 }
+                // Let overlapping imports reuse each other's scratch allocations.
+                // Only the coordinator waits for the workers, never the UI.
+                if active == 0 {
+                    super::memory::release();
+                }
             }
             Command::Close(id) => {
                 if let Some(job) = jobs.remove(&id) {

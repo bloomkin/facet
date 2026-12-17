@@ -16,6 +16,7 @@ obvhs = { version = "0.4", features = ["small_bvh2_node"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", default-features = false, features = ["svg", "text-system", "layer-effects", "native-file-dialog", "macos-standard-menus", "metal-backend"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+tikv-jemalloc-sys = { version = "0.8", default-features = false, features = ["override_allocator_on_supported_platforms"] }
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", features = ["metal"] }
 block2 = "0.6"
 objc2 = "0.6"
@@ -30,3 +31,8 @@ strip = true
 [profile.distribution]
 inherits = "release"
 lto = "fat"
+
+# rdst 0.20.14 on crates.io pins a conflicting jemalloc for benchmarks.
+# Pin the upstream removal so we retain the 0.20.14 sorting fixes.
+[patch.crates-io]
+rdst = { git = "https://github.com/Nessex/rdst", rev = "c329c421349192f96add7ebfca4d48799aece24f" }

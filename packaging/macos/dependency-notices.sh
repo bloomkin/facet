@@ -28,10 +28,15 @@ tar -xzf "$archive" -C "$output" "$about_name/cargo-about"
     --config "$packaging_dir/about.toml" "$packaging_dir/dependency-notices.hbs" \
     --output-file "$resources/Rust-dependency-notices.txt"
 
-# Cargo metadata identifies the Rune checkout used by the locked build.
-rune_manifest=$(cargo metadata --locked --format-version 1 --filter-platform "$target" |
-    python3 -c 'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune"))')
-rune_root="$(dirname "$rune_manifest")/../.."
+metadata=$(cargo metadata --locked --format-version 1 --filter-platform "$target")
+crate_dir() {
+    python3 -c 'import json, pathlib, sys
+print(next(pathlib.Path(p["manifest_path"]).parent for p in json.load(sys.stdin)["packages"] if p["name"] == sys.argv[1]))' "$1" <<<"$metadata"
+}
+
+# The sys crate bundles jemalloc under its own license.
+cp "$(crate_dir tikv-jemalloc-sys)/jemalloc/COPYING" "$resources/jemalloc-LICENSE.txt"
+rune_root="$(crate_dir rune)/../.."
 cp "$rune_root/LICENSE" "$resources/Rune-LICENSE.txt"
 cp "$rune_root/crates/rune-text/assets/Inter-LICENSE.txt" "$resources/"
 cp "$rune_root/THIRD_PARTY_NOTICES.md" "$resources/Rune-THIRD-PARTY-NOTICES.md"

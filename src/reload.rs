@@ -1,3 +1,4 @@
+mod memory;
 mod queue;
 
 use crate::{Document, Viewer, macos, mesh::Mesh};

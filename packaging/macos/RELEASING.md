@@ -1,12 +1,13 @@
 # Facet for macOS
 
-Facet packages are for Apple silicon running macOS 12 or later. The build host needs Rust with rustup, Xcode 26 or newer with Icon Composer selected via `xcode-select`, and [uv](https://docs.astral.sh/uv/).
+Facet packages are for Apple silicon running macOS 12 or later. The build host needs Rust with rustup, Xcode 26 or newer selected via `xcode-select` with Icon Composer and the Metal toolchain, and [uv](https://docs.astral.sh/uv/).
 
 ## Build locally
 
 From the repository root, install the Rust standard library notices, run Facet, or build the installer.
 
 ```sh
+xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 rustup component add rust-docs
 cargo run --release -- path/to/model.step
 packaging/macos/package.sh

@@ -12,6 +12,24 @@ fn main() {
         .join("../Applications/Icon Composer.app/Contents/Executables/ictool");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
 
+    println!("cargo::rerun-if-changed=src/mesh.metal");
+    let metal = Command::new("xcrun")
+        .args([
+            "-sdk",
+            "macosx",
+            "metal",
+            "-mmacosx-version-min=12.0",
+            "src/mesh.metal",
+            "-o",
+        ])
+        .arg(out.join("mesh.metallib"))
+        .status()
+        .expect("Run the Xcode Metal compiler");
+    assert!(
+        metal.success(),
+        "Failed to compile mesh.metal. Install the Metal toolchain with xcodebuild -downloadComponent MetalToolchain"
+    );
+
     for rendition in ["Default", "Dark"] {
         let png = out.join(format!("{rendition}.png"));
         // Match the bundle icon's 206-point tile on a 256-point canvas at 2x.

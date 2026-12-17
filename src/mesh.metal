@@ -1,0 +1,102 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct Uniforms {
+    float4x4 view_projection;
+    packed_float3 view_origin;
+    uint srgb;
+    packed_float3 back;
+    float perspective;
+    packed_float3 model;
+    uint override_color;
+    packed_float3 ink;
+    float min_z;
+    packed_float3 grid;
+    uint half_grid;
+    packed_float3 background;
+    uint wire;
+};
+
+float4 output_color(float3 rgb, uint srgb) {
+    if (srgb) return float4(rgb, 1.0);
+    float3 encoded = 1.055 * pow(rgb, float3(1.0 / 2.4)) - 0.055;
+    return float4(select(encoded, rgb * 12.92, rgb <= float3(0.0031308)), 1.0);
+}
+
+struct Vertex {
+    float3 position [[attribute(0)]];
+    float4 normal [[attribute(1)]];
+    float4 color [[attribute(2)]];
+};
+
+struct Surface {
+    float4 clip [[position]];
+    float3 position;
+    float3 normal;
+    float3 color;
+};
+
+vertex Surface vertex_main(Vertex v [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+    return {camera.view_projection * float4(v.position, 1.0), v.position, v.normal.xyz, v.color.xyz};
+}
+
+fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+    float3 view = normalize(float3(camera.view_origin) - camera.perspective * surface.position);
+    float3 normal = normalize(surface.normal);
+    float3 n = dot(normal, view) >= 0.0 ? normal : -normal;
+    float3 albedo = camera.override_color ? float3(camera.model) : surface.color;
+    // Warm softbox above left, cooler fill from the right and a broad skylight.
+    auto key = normalize(float3(-0.45, -0.65, 1.0));
+    auto fill = normalize(float3(0.85, 0.65, 0.25));
+    auto ambient = mix(float3(0.14, 0.15, 0.18), float3(0.32, 0.36, 0.42), n.z * 0.5 + 0.5);
+    auto light = ambient + float3(0.62, 0.59, 0.54) * max(dot(n,key),0.0)
+                        + float3(0.24, 0.29, 0.36) * max(dot(n,fill),0.0);
+    auto shine = 0.22 * pow(max(dot(n, normalize(key + view)), 0.0), 34.0);
+    auto rim = 0.13 * pow(1.0 - clamp(dot(n, view),0.0,1.0), 3.0);
+    return output_color(albedo * light + float3(shine + rim), camera.srgb);
+}
+
+struct Line {
+    float4 clip [[position]];
+    float3 color;
+};
+
+struct Point {
+    float3 position [[attribute(0)]];
+};
+
+vertex Line edge_vertex(Point v [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+    float4 clip = camera.view_projection * float4(v.position, 1.0);
+    // Keep coplanar lines visible against their own surface.
+    clip.z -= 0.000002 * clip.w;
+    float3 color = camera.ink;
+    if (camera.wire) {
+        float strength = clamp(0.55 + 0.6 * dot(v.position, float3(camera.back)), 0.12, 1.0);
+        color = mix(float3(camera.background), color, strength);
+    }
+    return {clip, color};
+}
+
+vertex Line guide_vertex(uint id [[vertex_id]], constant Uniforms& camera [[buffer(0)]]) {
+    const float extent = 1.2;
+    float along = (id % 2u) ? extent : -extent;
+    float3 position = 0.0;
+    float3 color = camera.grid;
+    if (id < 6u) {
+        uint axis = id / 2u;
+        position[axis] = along;
+        if (axis == 0u) color = float3(0.95, 0.07, 0.09);
+        if (axis == 1u) color = float3(0.04, 0.66, 0.18);
+        if (axis == 2u) color = float3(0.04, 0.33, 1.0);
+    } else {
+        uint cell = (id - 6u) / 4u;
+        float across = (float(cell) / float(camera.half_grid) - 1.0) * extent;
+        position = float3(across, along, camera.min_z);
+        if (id % 4u >= 2u) position = position.yxz;
+    }
+    return {camera.view_projection * float4(position, 1.0), color};
+}
+
+fragment float4 line_fragment(Line line [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+    return output_color(line.color, camera.srgb);
+}

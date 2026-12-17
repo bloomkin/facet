@@ -288,7 +288,19 @@ impl Scene {
                 resource: uniforms.as_entire_binding(),
             }],
         });
-        let shader = device.create_shader_module(gpu::include_wgsl!("mesh.wgsl"));
+        let shader = device
+            .create_shader_metallib(
+                Some("Facet"),
+                include_bytes!(concat!(env!("OUT_DIR"), "/mesh.metallib")),
+                &[
+                    ("vertex_main", [0; 3]),
+                    ("fragment_main", [0; 3]),
+                    ("edge_vertex", [0; 3]),
+                    ("guide_vertex", [0; 3]),
+                    ("line_fragment", [0; 3]),
+                ],
+            )
+            .expect("Load bundled model shaders");
         let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&layout)],

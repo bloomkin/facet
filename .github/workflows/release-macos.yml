@@ -35,6 +35,9 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
+      - name: Ensure the Metal compiler is available
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
       - name: Install Rust standard library notices
         run: rustup component add rust-docs
 

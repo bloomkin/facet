@@ -1,8 +1,11 @@
 mod picking;
+mod stl;
 mod vertices;
-pub use vertices::Vertices;
+pub use vertices::{Indices, Vertices};
 
 use glam::{DVec3, Vec3};
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fs::File, io, path::Path, sync::Arc};
 
 const DEFAULT_COLOR: [f32; 3] = [0.61, 0.74, 0.87];
@@ -12,7 +15,7 @@ const DEFAULT_COLOR: [f32; 3] = [0.61, 0.74, 0.87];
 pub struct Vertex {
     pub position: [f32; 3],
     // Metal expands these normalized attributes to floats during vertex fetch.
-    normal: [i16; 4],
+    pub normal: [i16; 4],
     pub color: [u16; 4],
 }
 
@@ -47,10 +50,27 @@ pub struct Hit {
 
 pub struct Mesh {
     pub vertices: Arc<Vertices>,
+    pub indices: Arc<Indices>,
     pub info: MeshInfo,
     pub min_z: f32,
     bvh: obvhs::bvh2::Bvh2,
     face_starts: Vec<usize>,
+}
+
+pub fn triangle_indices(indices: &[u32], triangle: usize) -> [u32; 3] {
+    if indices.is_empty() {
+        let start = (triangle * 3) as u32;
+        [start, start + 1, start + 2]
+    } else {
+        indices.as_chunks::<3>().0[triangle]
+    }
+}
+
+pub fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    Ok(())
 }
 
 impl Mesh {
@@ -58,41 +78,50 @@ impl Mesh {
         self.vertices.reload_capacity()
     }
 
-    pub fn load(path: &Path, vertex_capacity: usize) -> io::Result<Self> {
+    pub fn load(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::Result<Self> {
+        check_cancelled(cancelled)?;
         let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
         match extension.to_str() {
-            Some("step" | "stp") => crate::step::read(File::open(path)?, vertex_capacity),
-            Some("stl") => Self::read_stl(&mut File::open(path)?),
+            Some("step" | "stp") => {
+                crate::step::read(File::open(path)?, vertex_capacity, cancelled)
+            }
+            Some("stl") => stl::read(&mut File::open(path)?, cancelled),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Expected an STL, STEP or STP file",
             )),
         }
     }
-
-    fn read_stl(input: &mut (impl io::Read + io::Seek)) -> io::Result<Self> {
-        let triangles = stl_io::create_stl_reader(input)?;
-        let mut builder = MeshBuilder::with_capacity(triangles.size_hint().0 * 3)?;
-        for triangle in triangles {
-            // STL facet normals can be zero or stale. Rebuild them from winding.
-            builder.triangle(triangle?.vertices.map(|v| v.0.map(f64::from)), None, None)?;
-        }
-        builder.finish(Units::Unspecified)
-    }
 }
 
 pub struct MeshBuilder {
     vertices: Vertices,
+    pub indices: Indices,
     origin: Option<DVec3>,
     min: DVec3,
     max: DVec3,
     face_starts: Vec<usize>,
 }
 
+pub fn pack_normal(normal: DVec3) -> [i16; 4] {
+    (normal.as_vec3().extend(0.) * i16::MAX as f32)
+        .round()
+        .as_i16vec4()
+        .to_array()
+}
+
+pub fn pack_color(color: Option<[f32; 3]>) -> [u16; 4] {
+    (Vec3::from(color.unwrap_or(DEFAULT_COLOR)).extend(1.) * u16::MAX as f32)
+        .round()
+        .as_u16vec4()
+        .to_array()
+}
+
 impl MeshBuilder {
     pub fn with_capacity(vertices: usize) -> io::Result<Self> {
         Ok(Self {
             vertices: Vertices::new(vertices)?,
+            indices: Indices::new(0)?,
             origin: None,
             min: DVec3::ZERO,
             max: DVec3::ZERO,
@@ -101,44 +130,38 @@ impl MeshBuilder {
     }
 
     pub fn begin_face(&mut self) {
-        self.face_starts.push(self.vertices.len() / 3);
+        self.face_starts.push(self.indices.len() / 3);
     }
 
-    pub fn triangle(
-        &mut self,
-        points: [[f64; 3]; 3],
-        normals: Option<[[f64; 3]; 3]>,
-        color: Option<[f32; 3]>,
-    ) -> io::Result<()> {
-        let points = points.map(DVec3::from_array);
-        let [a, b, c] = points;
+    pub fn triangle(&mut self, points: [[f64; 3]; 3]) -> io::Result<()> {
+        let [a, b, c] = points.map(DVec3::from_array);
         let Some(face) = (b - a).cross(c - a).try_normalize() else {
             return Ok(());
         };
-        // Shift far-away CAD coordinates before narrowing to the GPU's f32 format.
-        let origin = *self.origin.get_or_insert(a);
-        let color = Vec3::from(color.unwrap_or(DEFAULT_COLOR)).extend(1.);
-        let color = (color * u16::MAX as f32).round().as_u16vec4().to_array();
-        for (i, point) in points.into_iter().enumerate() {
-            let local = point - origin;
-            self.min = self.min.min(local);
-            self.max = self.max.max(local);
-            let normal = normals
-                .and_then(|n| DVec3::from_array(n[i]).try_normalize())
-                .unwrap_or(face);
-            self.vertices.push(Vertex {
-                position: local.as_vec3().to_array(),
-                normal: (normal.as_vec3().extend(0.) * i16::MAX as f32)
-                    .round()
-                    .as_i16vec4()
-                    .to_array(),
-                color,
-            })?;
+        let normal = pack_normal(face);
+        let color = pack_color(None);
+        for p in [a, b, c] {
+            self.vertex(p, normal, color)?;
         }
         Ok(())
     }
 
-    pub fn finish(self, units: Units) -> io::Result<Mesh> {
+    pub fn vertex(&mut self, point: DVec3, normal: [i16; 4], color: [u16; 4]) -> io::Result<u32> {
+        // Shift far-away CAD coordinates before narrowing to the GPU's f32 format.
+        let origin = *self.origin.get_or_insert(point);
+        let local = point - origin;
+        self.min = self.min.min(local);
+        self.max = self.max.max(local);
+        let id = self.vertices.len() as u32;
+        self.vertices.push(Vertex {
+            position: local.as_vec3().to_array(),
+            normal,
+            color,
+        })?;
+        Ok(id)
+    }
+
+    pub fn finish(self, units: Units, cancelled: &AtomicBool) -> io::Result<Mesh> {
         let mut vertices = self.vertices;
         if vertices.is_empty() {
             return Err(io::Error::new(
@@ -146,60 +169,40 @@ impl MeshBuilder {
                 "No usable triangles",
             ));
         }
-
+        check_cancelled(cancelled)?;
         let center = (self.max + self.min) * 0.5;
         let offset = |v: &Vertex| DVec3::from(v.position.map(f64::from)) - center;
         let radius = vertices
-            .iter()
+            .par_iter()
+            .with_min_len(4096)
             .map(|v| offset(v).length_squared())
-            .fold(0.0, f64::max)
+            .reduce(|| 0.0, f64::max)
             .sqrt();
-        for vertex in vertices.as_mut_slice() {
-            vertex.position = (offset(vertex) / radius).as_vec3().to_array();
-        }
-        let bvh = picking::index(&vertices);
+        vertices
+            .as_mut_slice()
+            .par_iter_mut()
+            .with_min_len(4096)
+            .for_each(|vertex| {
+                vertex.position = (offset(vertex) / radius).as_vec3().to_array();
+            });
+        check_cancelled(cancelled)?;
+        let triangles = if self.indices.is_empty() {
+            vertices.len() / 3
+        } else {
+            self.indices.len() / 3
+        };
+        let bvh = picking::index(&vertices, &self.indices, triangles, cancelled)?;
         Ok(Mesh {
             bvh,
             face_starts: self.face_starts,
             info: MeshInfo {
                 dimensions: (self.max - self.min).to_array(),
-                triangles: vertices.len() / 3,
+                triangles,
                 units,
             },
             min_z: ((self.min.z - center.z) / radius) as f32,
             vertices: Arc::new(vertices),
+            indices: Arc::new(self.indices),
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fits_only_valid_faces_and_rebuilds_normals() {
-        let mut input = io::Cursor::new(
-            b"solid part
-facet normal 0 0 0
-outer loop
-vertex 100 200 300
-vertex 104 200 300
-vertex 100 203 300
-endloop
-endfacet
-facet normal 0 0 0
-outer loop
-vertex 0 0 0
-vertex 0 0 0
-vertex 0 0 0
-endloop
-endfacet
-endsolid part",
-        );
-        let mesh = Mesh::read_stl(&mut input).unwrap();
-        assert_eq!(mesh.info.triangles, 1);
-        assert_eq!(mesh.info.dimensions, [4.0, 3.0, 0.0]);
-        assert_eq!(mesh.vertices[0].position, [-0.8, -0.6, 0.0]);
-        assert_eq!(mesh.vertices[0].normal(), Vec3::Z);
     }
 }

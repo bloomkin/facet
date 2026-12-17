@@ -1,13 +1,20 @@
-use crate::mesh::{Mesh, MeshBuilder, Units};
+use crate::mesh::{Mesh, MeshBuilder, Units, check_cancelled, pack_color, pack_normal};
 use cadrum::Solid;
 use rayon::prelude::*;
 use std::io;
+use std::sync::atomic::AtomicBool;
 
-pub fn read(mut input: impl io::Read, vertex_capacity: usize) -> io::Result<Mesh> {
+pub fn read(
+    mut input: impl io::Read,
+    vertex_capacity: usize,
+    cancelled: &AtomicBool,
+) -> io::Result<Mesh> {
     let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     let solids = Solid::read_step(&mut input, Default::default()).map_err(invalid)?;
+    check_cancelled(cancelled)?;
     let mut builder = MeshBuilder::with_capacity(vertex_capacity)?;
     let mesh = |solid: Solid| {
+        check_cancelled(cancelled)?;
         let mut mesh = Solid::mesh([&solid], Default::default()).map_err(invalid)?;
         // Facet derives outlines from triangles, so discard OCCT's edge polylines.
         mesh.edges = Vec::new();
@@ -15,6 +22,7 @@ pub fn read(mut input: impl io::Read, vertex_capacity: usize) -> io::Result<Mesh
     };
     let mut pack = |batch: Vec<io::Result<cadrum::Mesh>>| -> io::Result<()> {
         for item in batch {
+            check_cancelled(cancelled)?;
             append(&mut builder, item?)?;
         }
         Ok(())
@@ -25,6 +33,7 @@ pub fn read(mut input: impl io::Read, vertex_capacity: usize) -> io::Result<Mesh
     } else {
         let mut pending = Vec::new();
         while solids.len() > 0 {
+            check_cancelled(cancelled)?;
             // Drop originals as each batch is consumed.
             #[expect(
                 clippy::map_clone,
@@ -45,25 +54,43 @@ pub fn read(mut input: impl io::Read, vertex_capacity: usize) -> io::Result<Mesh
         }
         pack(pending)?;
     }
-    builder.finish(Units::Millimeters)
+    builder.finish(Units::Millimeters, cancelled)
 }
 
 // Keep placed solids' face ranges independent even if their face IDs match.
 fn append(builder: &mut MeshBuilder, mesh: cadrum::Mesh) -> io::Result<()> {
-    let mut color = None;
+    // Cadrum emits disjoint vertex ranges per face. Preserve those seams, but
+    // reuse each referenced vertex across the triangles within the same face.
+    let mut remap = vec![u32::MAX; mesh.vertices.len()];
+    let mut color = pack_color(None);
     let mut previous = None;
     for (&indices, &face) in mesh.indices.as_chunks::<3>().0.iter().zip(&mesh.face_ids) {
+        let [a, b, c] = indices.map(|i| mesh.vertices[i]);
+        let Some(flat) = (b - a).cross(c - a).try_normalize() else {
+            continue;
+        };
         if previous != Some(face) {
             builder.begin_face();
             previous = Some(face);
-            color = mesh
-                .colormap
-                .get(&face)
-                .map(|c| [c.r, c.g, c.b].map(rune::color::extended_srgb_decode));
+            color = pack_color(
+                mesh.colormap
+                    .get(&face)
+                    .map(|c| [c.r, c.g, c.b].map(rune::color::extended_srgb_decode)),
+            );
         }
-        let points = indices.map(|i| mesh.vertices[i].to_array());
-        let normals = indices.map(|i| mesh.normals[i].to_array());
-        builder.triangle(points, Some(normals), color)?;
+        for i in indices {
+            let mut id = remap[i];
+            if id == u32::MAX {
+                let normal = mesh.normals[i].try_normalize();
+                id =
+                    builder.vertex(mesh.vertices[i], pack_normal(normal.unwrap_or(flat)), color)?;
+                // A missing surface normal requires a triangle-specific normal.
+                if normal.is_some() {
+                    remap[i] = id;
+                }
+            }
+            builder.indices.push(id)?;
+        }
     }
     Ok(())
 }

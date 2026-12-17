@@ -1,5 +1,6 @@
 use cadrum::{DVec3, Solid};
 use glam::Vec3;
+use std::sync::atomic::AtomicBool;
 
 #[test]
 fn places_and_colors_step_assembly_parts() {
@@ -11,7 +12,7 @@ fn places_and_colors_step_assembly_parts() {
     ];
     let mut bytes = Vec::new();
     Solid::write_step(&parts, &mut bytes, Default::default()).unwrap();
-    let mesh = super::read(bytes.as_slice(), 0).unwrap();
+    let mesh = super::read(bytes.as_slice(), 0, &AtomicBool::new(false)).unwrap();
 
     assert_eq!(mesh.info.dimensions, [4., 1., 1.]);
 
@@ -40,7 +41,8 @@ fn tangent_normal_and_fit_stay_on_the_selected_sphere_instance() {
     ];
     let mut bytes = Vec::new();
     Solid::write_step(&parts, &mut bytes, Default::default()).unwrap();
-    let mesh = super::read(bytes.as_slice(), 0).unwrap();
+    let mesh = super::read(bytes.as_slice(), 0, &AtomicBool::new(false)).unwrap();
+    assert!(mesh.vertices.len() < mesh.indices.len());
     let ray = Vec3::new(-0.5, 0., 2.);
     let hit = mesh.pick(ray, -Vec3::Z).unwrap();
     assert!(hit.normal.x > 0.4 && hit.normal.z > 0.8);

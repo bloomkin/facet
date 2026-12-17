@@ -152,3 +152,22 @@ fn twist_rotates_about_screen_center_and_fit_keeps_the_roll() {
     camera.finish_animation();
     assert_eq!(camera.up(), Vec3::Z);
 }
+
+#[test]
+fn reset_restores_the_initial_camera_during_a_view_transition() {
+    let mut camera = Camera::default();
+    camera.roll(1.);
+    camera.pan(0.3, -0.2);
+    camera.zoom_at(3., Vec3::X);
+    camera.toggle_projection();
+    camera.finish_animation();
+    camera.set_view(View::Bottom);
+    camera.advance(camera.motion.as_ref().unwrap().start + Duration::from_millis(100));
+    camera.reset();
+    camera.finish_animation();
+    assert!(!camera.orthographic);
+    assert_eq!(
+        camera.view_projection(1.5),
+        Camera::default().view_projection(1.5)
+    );
+}

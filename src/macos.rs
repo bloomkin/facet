@@ -119,7 +119,7 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
         .key_equivalent(key.parse().unwrap())
         .keys_first();
         items.push(match action {
-            Action::Fit => item,
+            Action::Fit | Action::Reset => item,
             _ => item.checked(action.selected(viewer)),
         });
         if matches!(action, Action::Fit) {

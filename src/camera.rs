@@ -208,6 +208,15 @@ impl Camera {
         ));
     }
 
+    pub fn reset(&mut self) {
+        let initial = Self::default();
+        self.revision += 1;
+        self.motion = Some(Transition::new(self.pose, initial.pose));
+        self.projection = Some(Transition::new(self.perspective, initial.perspective));
+        self.orthographic = initial.orthographic;
+        self.restore_perspective = false;
+    }
+
     pub fn fit(&mut self) {
         self.revision += 1;
         self.motion = Some(Transition::new(

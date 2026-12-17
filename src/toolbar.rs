@@ -32,6 +32,7 @@ pub fn dismiss(viewer: &mut Viewer) -> bool {
 #[derive(Clone, Copy)]
 pub enum Action {
     Fit,
+    Reset,
     Projection,
     Grid,
     Axes,
@@ -42,7 +43,7 @@ pub enum Action {
 impl Action {
     pub fn selected(self, viewer: &Viewer) -> bool {
         match self {
-            Self::Fit => false,
+            Self::Fit | Self::Reset => false,
             Self::Projection => viewer.camera.orthographic,
             Self::Mode(mode) => viewer.display.mode == mode,
             Self::Grid => viewer.display.grid,
@@ -55,6 +56,7 @@ impl Action {
         let open = viewer.toolbar.panel.take();
         match self {
             Self::Fit => viewer.camera.fit(),
+            Self::Reset => viewer.camera.reset(),
             Self::Projection => viewer.camera.toggle_projection(),
             Self::Grid => viewer.display.grid = !viewer.display.grid,
             Self::Axes => viewer.display.axes = !viewer.display.axes,
@@ -67,6 +69,7 @@ impl Action {
 
 pub const COMMANDS: &[(Action, &str, &str)] = &[
     (Action::Fit, "Fit Model", "f"),
+    (Action::Reset, "Reset View", "r"),
     (Action::Panel(Panel::Views), "Views", "v"),
     (Action::Projection, "Orthographic Projection", "p"),
     (Action::Mode(Mode::Solid), "Solid", "1"),

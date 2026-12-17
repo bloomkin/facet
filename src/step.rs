@@ -1,16 +1,12 @@
 use crate::mesh::{Mesh, MeshBuilder, Units};
 use cadrum::Solid;
 use rayon::prelude::*;
-use std::{fs::File, io, path::Path};
+use std::io;
 
-pub fn load(path: &Path) -> io::Result<Mesh> {
-    read(File::open(path)?)
-}
-
-fn read(mut input: impl io::Read) -> io::Result<Mesh> {
+pub fn read(mut input: impl io::Read, vertex_capacity: usize) -> io::Result<Mesh> {
     let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     let solids = Solid::read_step(&mut input, Default::default()).map_err(invalid)?;
-    let mut builder = MeshBuilder::default();
+    let mut builder = MeshBuilder::with_capacity(vertex_capacity);
     if let [solid] = solids.as_slice() {
         append(
             &mut builder,

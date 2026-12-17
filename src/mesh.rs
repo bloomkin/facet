@@ -52,10 +52,10 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    pub fn load(path: &Path) -> io::Result<Self> {
+    pub fn load(path: &Path, vertex_capacity: usize) -> io::Result<Self> {
         let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
         match extension.to_str() {
-            Some("step" | "stp") => crate::step::load(path),
+            Some("step" | "stp") => crate::step::read(File::open(path)?, vertex_capacity),
             Some("stl") => Self::read_stl(&mut File::open(path)?),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -65,9 +65,8 @@ impl Mesh {
     }
 
     fn read_stl(input: &mut (impl io::Read + io::Seek)) -> io::Result<Self> {
-        let mut builder = MeshBuilder::default();
         let triangles = stl_io::create_stl_reader(input)?;
-        builder.vertices.reserve_exact(triangles.size_hint().0 * 3);
+        let mut builder = MeshBuilder::with_capacity(triangles.size_hint().0 * 3);
         for triangle in triangles {
             // STL facet normals can be zero or stale. Rebuild them from winding.
             builder.triangle(triangle?.vertices.map(|v| v.0.map(f64::from)), None, None);
@@ -86,6 +85,13 @@ pub struct MeshBuilder {
 }
 
 impl MeshBuilder {
+    pub fn with_capacity(vertices: usize) -> Self {
+        Self {
+            vertices: Vec::with_capacity(vertices),
+            ..Self::default()
+        }
+    }
+
     pub fn begin_face(&mut self) {
         self.face_starts.push(self.vertices.len() / 3);
     }

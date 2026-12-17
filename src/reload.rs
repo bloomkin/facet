@@ -20,7 +20,7 @@ impl Reload {
     ) -> io::Result<(Option<Self>, Mesh)> {
         // Register first so edits made during the initial parse are queued.
         let watch = watch(&path);
-        let mesh = Mesh::load(&path)?;
+        let mesh = Mesh::load(&path, 0)?;
         let (watcher, changes) = match watch {
             Ok(pair) => pair,
             Err(error) => {
@@ -28,6 +28,9 @@ impl Reload {
                 return Ok((None, mesh));
             }
         };
+        // STEP has no triangle count up front. Avoid growing the vertex buffer
+        // from scratch on every save, keeping only the capacity between loads.
+        let mut vertex_capacity = mesh.vertices.capacity();
         let worker = thread::spawn(move || {
             while changes.recv().is_ok() {
                 loop {
@@ -36,7 +39,10 @@ impl Reload {
                         Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => {}
                     }
-                    let result = Mesh::load(&path);
+                    let result = Mesh::load(&path, vertex_capacity);
+                    if let Ok(mesh) = &result {
+                        vertex_capacity = mesh.vertices.capacity();
+                    }
                     // An edit during parsing supersedes this result.
                     match changes.try_recv() {
                         Ok(()) => continue,

@@ -1,28 +1,52 @@
 {
-  "fill": "automatic",
-  "groups": [{
-    "layers": [
-      {
-        "image-name": "light.svg",
-        "name": "Light",
-        "glass": false,
-        "opacity-specializations": [
-          {"value": 1},
-          {"appearance": "dark", "value": 0}
-        ]
+  "fill" : "automatic",
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "hidden" : false,
+          "image-name" : "light.svg",
+          "name" : "Light",
+          "opacity-specializations" : [
+            {
+              "value" : 1
+            },
+            {
+              "appearance" : "dark",
+              "value" : 0
+            }
+          ]
+        },
+        {
+          "glass" : false,
+          "image-name" : "dark.svg",
+          "name" : "Dark",
+          "opacity-specializations" : [
+            {
+              "value" : 0
+            },
+            {
+              "appearance" : "dark",
+              "value" : 1
+            }
+          ]
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
       },
-      {
-        "image-name": "dark.svg",
-        "name": "Dark",
-        "glass": false,
-        "opacity-specializations": [
-          {"value": 0},
-          {"appearance": "dark", "value": 1}
-        ]
+      "specular" : false,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
       }
-    ],
-    "specular": false,
-    "translucency": {"enabled": false, "value": 0.5}
-  }],
-  "supported-platforms": {"squares": ["macOS"]}
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
 }

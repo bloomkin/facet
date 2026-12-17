@@ -6,26 +6,56 @@ use obvhs::{
     bvh2::{Bvh2, builder::build_bvh2},
     ray::{Ray, RayHit},
 };
+use rayon::prelude::*;
 use std::{collections::HashSet, time::Duration};
 
 pub(super) fn index(vertices: &[Vertex]) -> Bvh2 {
-    let boxes: Vec<_> = vertices
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|tri| {
-            let mut bounds = Aabb::from_points(&tri.map(|v| Vec3A::from(v.position)));
+    // Spatially group triangles before building the tree. Building a full tree
+    // and collapsing it afterwards needs two temporary nodes per triangle.
+    const LEAF: usize = 8;
+    let triangles = vertices.as_chunks::<3>().0;
+    let mut keys: Vec<_> = triangles
+        .par_iter()
+        .enumerate()
+        .map(|(i, tri)| {
+            let [a, b, c] = tri.map(|v| Vec3::from(v.position));
+            // Positions are normalized to the unit sphere; map centroids into [0,1].
+            let center = (a + b + c) / 6.0 + Vec3::splat(0.5);
+            (
+                obvhs::ploc::morton::morton_encode_u64_unorm(center.as_dvec3()),
+                i as u32,
+            )
+        })
+        .collect();
+    keys.par_sort_unstable_by_key(|&(key, _)| key);
+    let boxes: Vec<_> = keys
+        .par_chunks(LEAF)
+        .map(|group| {
+            let mut bounds = Aabb::empty();
+            for &(_, i) in group {
+                for vertex in &triangles[i as usize] {
+                    bounds.extend(Vec3A::from(vertex.position));
+                }
+            }
             // Pad zero-thickness boxes for axis-aligned rays and hits on shared edges.
             bounds.min -= Vec3A::splat(1e-6);
             bounds.max += Vec3A::splat(1e-6);
             bounds
         })
         .collect();
-    let options = BvhBuildParams {
-        max_prims_per_leaf: 8,
-        ..BvhBuildParams::fastest_build()
-    };
-    build_bvh2(&boxes, options, &mut Duration::default())
+    let mut tree = build_bvh2(
+        &boxes,
+        BvhBuildParams::fastest_build(),
+        &mut Duration::default(),
+    );
+    // Each leaf references one group. Expand it to that group's triangle IDs.
+    for leaf in tree.nodes.iter_mut().filter(|n| n.is_leaf()) {
+        let start = tree.primitive_indices[leaf.first_index as usize] as usize * LEAF;
+        leaf.first_index = start as u32;
+        leaf.prim_count = LEAF.min(keys.len() - start) as u32;
+    }
+    tree.primitive_indices = keys.into_iter().map(|(_, i)| i).collect();
+    tree
 }
 
 impl Mesh {
@@ -135,6 +165,21 @@ impl Mesh {
 mod tests {
     use crate::mesh::{MeshBuilder, Units};
     use glam::Vec3;
+
+    #[test]
+    fn spatial_sort_preserves_triangle_ids_across_partial_leaves() {
+        let mut builder = MeshBuilder::default();
+        for i in 0..37 {
+            let x = f64::from((i * 13) % 37);
+            builder.triangle([[x, 0., 0.], [x + 0.5, 0., 0.], [x, 1., 0.]], None, None);
+        }
+        let mesh = builder.finish(Units::Unspecified).unwrap();
+        for (i, tri) in mesh.vertices.chunks_exact(3).enumerate() {
+            let center = tri.iter().map(|v| Vec3::from(v.position)).sum::<Vec3>() / 3.;
+            let hit = mesh.pick(center + Vec3::Z, -Vec3::Z).unwrap();
+            assert_eq!(hit.triangle, i);
+        }
+    }
 
     #[test]
     fn closest_hit_on_shared_edge_fits_only_the_connected_plane() {

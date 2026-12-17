@@ -115,7 +115,18 @@ vertex Line edge_vertex(Point v [[stage_in]], constant Uniforms& camera [[buffer
 }
 
 vertex Line shared_edge(uint id [[vertex_id]], Stream data [[texture(0)]], constant Uniforms& camera [[buffer(0)]]) {
-    return line_point({unpack_vertex(data, id).position}, camera);
+    // Only the first three words are needed for an outline or wireframe.
+    uint word = id * 7u;
+    uint4 a = texel(data, word / 4u);
+    uint4 b = texel(data, word / 4u + 1u);
+    uint3 xyz;
+    switch (word % 4u) {
+        case 0: xyz = a.xyz; break;
+        case 1: xyz = a.yzw; break;
+        case 2: xyz = uint3(a.zw, b.x); break;
+        default: xyz = uint3(a.w, b.xy); break;
+    }
+    return line_point({as_type<float3>(xyz)}, camera);
 }
 
 vertex Line guide_vertex(uint id [[vertex_id]], constant Uniforms& camera [[buffer(0)]]) {

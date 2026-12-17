@@ -1,5 +1,7 @@
 mod edges;
 mod metal;
+mod pipelines;
+use pipelines::Pipelines;
 
 use crate::{
     Mode, Viewer,
@@ -7,7 +9,6 @@ use crate::{
 };
 use rune::{
     Compositor, Frame,
-    compose::DeviceKey,
     wgpu::{self as gpu, util::DeviceExt},
 };
 
@@ -26,11 +27,9 @@ impl Compositor<Viewer> for Renderer {
     }
 
     fn render(&mut self, frame: &mut Frame<'_, Viewer>) {
-        if self
-            .scene
-            .as_ref()
-            .is_some_and(|s| s.device != frame.device_key() || s.format != frame.format)
-        {
+        if self.scene.as_ref().is_some_and(|s| {
+            s.pipelines.device != frame.device.key() || s.pipelines.format != frame.format
+        }) {
             self.release_gpu();
         }
         if frame.rt.state.camera.animating() {
@@ -48,11 +47,12 @@ impl Compositor<Viewer> for Renderer {
         let mesh = &doc.mesh;
         let display = frame.rt.state.display;
         let changed = self.revision != doc.revision;
-        if self.scene.is_none() || changed {
+        let upload_mesh = self.scene.is_none() || changed;
+        if upload_mesh {
             let texture = metal::vertices(frame.device, &mesh.vertices);
             match (&mut self.scene, texture.as_ref()) {
                 (Some(scene), Some(view)) if scene.native_vertices.is_none() => {
-                    let layout = scene.solid.get_bind_group_layout(0);
+                    let layout = scene.pipelines.solid.get_bind_group_layout(0);
                     scene.bindings = bindings(frame.device, &layout, &scene.uniforms, Some(view));
                 }
                 (Some(scene), None) if scene.native_vertices.is_some() => {
@@ -68,26 +68,22 @@ impl Compositor<Viewer> for Renderer {
         if scene.targets.size != frame.size {
             scene.targets = Targets::new(frame);
         }
-        if display.mode != Mode::Solid {
-            if changed || scene.edges.is_none() {
-                let (indices, features) = edges::indices(&mesh.vertices);
-                let buffer = upload(
+        if upload_mesh {
+            scene.triangles = (!mesh.indices.is_empty()).then(|| {
+                upload(
                     frame,
-                    scene.edges.take().map(|l| l.buffer),
+                    scene.triangles.take(),
                     gpu::BufferUsages::INDEX,
-                    bytemuck::cast_slice(&indices),
-                );
-                scene.edges = Some(Lines {
-                    buffer,
-                    features,
-                    all: indices.len() as u32,
-                });
-            }
-        } else if changed {
-            scene.edges = None;
+                    bytemuck::cast_slice(&mesh.indices),
+                )
+            });
+            scene.edges.invalidate(display.mode == Mode::Edges);
+        }
+        if display.mode == Mode::Edges {
+            scene.edges.prepare(frame, mesh);
         }
         let min_z = mesh.min_z;
-        let vertex_count = mesh.vertices.len() as u32;
+        let vertex_count = (mesh.info.triangles * 3) as u32;
         let camera = &frame.rt.state.camera;
         let background = display.background.unwrap_or(if frame.rt.env().system_dark {
             [0.016, 0.019, 0.024]
@@ -157,7 +153,7 @@ impl Compositor<Viewer> for Renderer {
         });
         pass.set_bind_group(0, &scene.bindings, &[]);
         if display.grid || display.axes {
-            pass.set_pipeline(&scene.guides);
+            pass.set_pipeline(&scene.pipelines.guides);
             if display.grid {
                 // Two line segments per grid coordinate, after the three axes.
                 let cells = uniforms.half_grid * 2;
@@ -170,17 +166,19 @@ impl Compositor<Viewer> for Renderer {
         if let Some(vertices) = &scene.native_vertices {
             pass.set_vertex_buffer(0, vertices.slice(..));
         }
-        if !wire {
-            pass.set_pipeline(&scene.solid);
+        pass.set_pipeline(if wire {
+            &scene.pipelines.wire
+        } else {
+            &scene.pipelines.solid
+        });
+        if let Some(indices) = &scene.triangles {
+            pass.set_index_buffer(indices.slice(..), gpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..vertex_count, 0, 0..1);
+        } else {
             pass.draw(0..vertex_count, 0..1);
         }
-        if display.mode != Mode::Solid
-            && let Some(edges) = &scene.edges
-        {
-            pass.set_pipeline(&scene.lines);
-            pass.set_index_buffer(edges.buffer.slice(..), gpu::IndexFormat::Uint32);
-            let count = if wire { edges.all } else { edges.features };
-            pass.draw_indexed(0..count, 0, 0..1);
+        if display.mode == Mode::Edges {
+            scene.edges.draw(&mut pass, &scene.pipelines.lines);
         }
         drop(pass);
         frame.prepare_ui();
@@ -224,22 +222,13 @@ impl Targets {
 }
 
 struct Scene {
-    device: DeviceKey,
-    format: gpu::TextureFormat,
+    pipelines: std::rc::Rc<Pipelines>,
     targets: Targets,
     native_vertices: Option<gpu::Buffer>,
     uniforms: gpu::Buffer,
     bindings: gpu::BindGroup,
-    solid: gpu::RenderPipeline,
-    lines: gpu::RenderPipeline,
-    guides: gpu::RenderPipeline,
-    edges: Option<Lines>,
-}
-
-struct Lines {
-    buffer: gpu::Buffer,
-    features: u32,
-    all: u32,
+    triangles: Option<gpu::Buffer>,
+    edges: edges::Outlines,
 }
 
 fn upload(
@@ -311,124 +300,16 @@ impl Scene {
             usage: gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut entries = vec![gpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: gpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: gpu::BindingType::Buffer {
-                ty: gpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }];
-        if texture.is_some() {
-            entries.push(gpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: gpu::ShaderStages::VERTEX,
-                ty: gpu::BindingType::Texture {
-                    sample_type: gpu::TextureSampleType::Uint,
-                    view_dimension: gpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            });
-        }
-        let layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
-            label: None,
-            entries: &entries,
-        });
-        let bindings = bindings(device, &layout, &uniforms, texture);
-        let shader = device
-            .create_shader_metallib(
-                Some("Facet"),
-                include_bytes!(concat!(env!("OUT_DIR"), "/mesh.metallib")),
-                &[
-                    ("vertex_main", [0; 3]),
-                    ("shared_main", [0; 3]),
-                    ("shared_edge", [0; 3]),
-                    ("fragment_main", [0; 3]),
-                    ("edge_vertex", [0; 3]),
-                    ("guide_vertex", [0; 3]),
-                    ("line_fragment", [0; 3]),
-                ],
-            )
-            .expect("Load bundled model shaders");
-        let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = |vertex, line, buffers: &[Option<gpu::VertexBufferLayout<'_>>]| {
-            device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
-                label: Some(vertex),
-                layout: Some(&layout),
-                vertex: gpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vertex),
-                    compilation_options: Default::default(),
-                    buffers,
-                },
-                primitive: gpu::PrimitiveState {
-                    topology: if line {
-                        gpu::PrimitiveTopology::LineList
-                    } else {
-                        gpu::PrimitiveTopology::TriangleList
-                    },
-                    ..Default::default()
-                },
-                depth_stencil: Some(gpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(!line),
-                    depth_compare: Some(gpu::CompareFunction::LessEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: gpu::MultisampleState {
-                    count: SAMPLES,
-                    ..Default::default()
-                },
-                fragment: Some(gpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(if line {
-                        "line_fragment"
-                    } else {
-                        "fragment_main"
-                    }),
-                    compilation_options: Default::default(),
-                    targets: &[Some(gpu::ColorTargetState {
-                        format: frame.format,
-                        blend: None,
-                        write_mask: gpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let buffers = [Some(gpu::VertexBufferLayout {
-            array_stride: size_of::<Vertex>() as u64,
-            step_mode: gpu::VertexStepMode::Vertex,
-            attributes: &gpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm16x4],
-        })];
+        let pipelines = Pipelines::get(device, frame.format, texture.is_some());
+        let layout = pipelines.solid.get_bind_group_layout(0);
         Self {
-            device: frame.device_key(),
-            format: frame.format,
             targets: Targets::new(frame),
             native_vertices,
+            bindings: bindings(device, &layout, &uniforms, texture),
             uniforms,
-            bindings,
-            solid: if texture.is_some() {
-                pipeline("shared_main", false, &[])
-            } else {
-                pipeline("vertex_main", false, &buffers)
-            },
-            lines: if texture.is_some() {
-                pipeline("shared_edge", true, &[])
-            } else {
-                pipeline("edge_vertex", true, &buffers)
-            },
-            guides: pipeline("guide_vertex", true, &[]),
-            edges: None,
+            pipelines,
+            triangles: None,
+            edges: Default::default(),
         }
     }
 }

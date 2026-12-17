@@ -1,4 +1,5 @@
 mod cli;
+pub mod pointer;
 mod updater;
 
 use crate::{
@@ -11,7 +12,24 @@ use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSAlert, NSDocumentController};
 use objc2_foundation::{NSString, NSURL};
 use rune::{App, FileDialogOptions, MenuItem, Tx};
-use std::path::Path;
+use std::{cell::RefCell, collections::HashMap, path::Path};
+
+// AppKit owns one recent list and launcher installation for all document windows.
+// View shortcuts should only need the cached menu items.
+thread_local! {
+    static RECENT: RefCell<Vec<MenuItem<Viewer>>> = RefCell::new(recent_items());
+    static LAUNCHER: RefCell<MenuItem<Viewer>> = RefCell::new(cli::menu_item());
+}
+
+fn refresh_recent(viewer: &Viewer) {
+    RECENT.with(|items| items.replace(recent_items()));
+    refresh(viewer);
+}
+
+fn refresh_launcher(viewer: &Viewer) {
+    LAUNCHER.with(|item| item.replace(cli::menu_item()));
+    refresh(viewer);
+}
 
 pub fn configure(mut app: App<Viewer>, viewer: &Viewer) -> App<Viewer> {
     if updater::configured() {
@@ -24,7 +42,9 @@ pub fn configure(mut app: App<Viewer>, viewer: &Viewer) -> App<Viewer> {
         .on_focus(|viewer, focused, _| {
             // Each window owns its Rune menu, but AppKit shares one recent document list.
             if focused {
-                refresh(viewer);
+                pointer::focus();
+                LAUNCHER.with(|item| item.replace(cli::menu_item()));
+                refresh_recent(viewer);
             } else {
                 viewer.navigation.clear_pointer();
             }
@@ -50,7 +70,7 @@ pub fn note_opened(path: &Path, viewer: &Viewer) {
     if let Some(url) = NSURL::from_file_path(path) {
         documents().noteNewRecentDocumentURL(&url);
     }
-    refresh(viewer);
+    refresh_recent(viewer);
 }
 
 pub fn refresh(viewer: &Viewer) {
@@ -64,10 +84,10 @@ fn menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
         MenuItem::new("Open…", |_, tx| choose_files(tx))
             .key_equivalent("mod+o".parse().unwrap())
             .menu("File"),
-        MenuItem::submenu("Open Recent", recent_items()).menu("File"),
+        MenuItem::submenu("Open Recent", RECENT.with_borrow(Clone::clone)).menu("File"),
     ];
     items.extend(view_menu(viewer));
-    items.push(cli::menu_item());
+    items.push(LAUNCHER.with_borrow(Clone::clone));
     if updater::configured() {
         items.push(MenuItem::new("Check for Updates…", |_, _| {
             updater::check()
@@ -108,7 +128,7 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
         if matches!(action, Action::Fit) {
             items.push(
                 MenuItem::new("Zoom to Face", |viewer, tx| {
-                    if crate::navigation::align_last(viewer) {
+                    if crate::navigation::align(viewer, true) {
                         tx.instant();
                         refresh(viewer);
                     }
@@ -179,13 +199,16 @@ fn recent_items() -> Vec<MenuItem<Viewer>> {
         .into_iter()
         .filter_map(|url| url.to_file_path())
         .collect();
+    let mut counts = HashMap::new();
+    for path in &paths {
+        *counts
+            .entry(path.file_name().unwrap_or_default())
+            .or_insert(0) += 1;
+    }
     let mut recent = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         let name = path.file_name().unwrap_or_default();
-        let title = if paths
-            .iter()
-            .any(|other| other != path && other.file_name() == Some(name))
-        {
+        let title = if counts[name] > 1 {
             path.display().to_string()
         } else {
             name.to_string_lossy().into_owned()
@@ -205,7 +228,7 @@ fn recent_items() -> Vec<MenuItem<Viewer>> {
         MenuItem::new("Clear Menu", |viewer: &mut Viewer, _| {
             // SAFETY: AppKit permits a nil sender for this action.
             unsafe { documents().clearRecentDocuments(None) };
-            refresh(viewer);
+            refresh_recent(viewer);
         })
         .enabled(!paths.is_empty()),
     );

@@ -119,8 +119,13 @@ pub fn view(viewer: &Viewer, dark: bool) -> El {
         .cursor(Cursor::Pointer)
         .child(canvas(shape).size(SIZE, SIZE))
         .child(labels)
-        .on_pointer_move_local(|viewer: &mut Viewer, event, _| {
-            viewer.cube_hover = hit(&viewer.camera, Vec2::new(event.x, event.y));
+        .on_pointer_move_local(|viewer: &mut Viewer, event, tx| {
+            let next = hit(&viewer.camera, Vec2::new(event.x, event.y));
+            if viewer.cube_hover == next {
+                tx.live_only();
+            } else {
+                viewer.cube_hover = next;
+            }
         })
         .on_hover_change(|viewer: &mut Viewer, inside, _| {
             if !inside {

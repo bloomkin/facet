@@ -11,13 +11,16 @@ thread_local! {
 }
 
 pub fn configured() -> bool {
-    let bundle = NSBundle::mainBundle();
-    ["SUFeedURL", "SUPublicEDKey"].iter().all(|key| {
-        bundle
-            .objectForInfoDictionaryKey(&NSString::from_str(key))
-            .and_then(|value| value.downcast::<NSString>().ok())
-            .is_some_and(|value| !value.is_empty())
-    })
+    static CONFIGURED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let bundle = NSBundle::mainBundle();
+        ["SUFeedURL", "SUPublicEDKey"].iter().all(|key| {
+            bundle
+                .objectForInfoDictionaryKey(&NSString::from_str(key))
+                .and_then(|value| value.downcast::<NSString>().ok())
+                .is_some_and(|value| !value.is_empty())
+        })
+    });
+    *CONFIGURED
 }
 
 pub fn start() {

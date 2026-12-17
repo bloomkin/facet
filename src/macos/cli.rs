@@ -34,7 +34,7 @@ pub fn menu_item() -> MenuItem<Viewer> {
                 if let Err(error) = change(remove) {
                     super::alert("Couldn’t change the facet command", &error.to_string());
                 }
-                super::refresh(viewer);
+                super::refresh_launcher(viewer);
             }
         },
     )

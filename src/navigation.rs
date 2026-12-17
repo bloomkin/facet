@@ -27,8 +27,7 @@ impl Cursor {
 
 #[derive(Default)]
 pub struct State {
-    current: Option<Cursor>,
-    last_surface: Option<Cursor>,
+    inside: bool,
     drag_pivot: Option<Vec3>,
     scroll_pivot: Option<Vec3>,
     pinch_pivot: Option<Vec3>,
@@ -36,23 +35,18 @@ pub struct State {
 
 impl State {
     pub fn clear_pointer(&mut self) {
-        self.current = None;
+        self.inside = false;
     }
 }
 
-pub fn align(viewer: &mut Viewer) -> bool {
-    viewer
-        .navigation
-        .current
-        .is_some_and(|cursor| align_at(viewer, cursor))
-}
-
-// Crossing empty space on the way to the menu should keep the last face available.
-pub fn align_last(viewer: &mut Viewer) -> bool {
-    viewer
-        .navigation
-        .last_surface
-        .is_some_and(|cursor| align_at(viewer, cursor))
+pub fn align(viewer: &mut Viewer, menu: bool) -> bool {
+    if !menu && !viewer.navigation.inside {
+        return false;
+    }
+    macos::pointer::find(menu, |point, window| {
+        let size = window - Vec2::Y * toolbar::BOTTOM_INSET;
+        !cube::contains(point, window) && align_at(viewer, Cursor { point, size })
+    })
 }
 
 fn align_at(viewer: &mut Viewer, cursor: Cursor) -> bool {
@@ -123,19 +117,8 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
     el().w_full()
         .h_full()
         .key("viewport")
-        .on_pointer_move_local(move |viewer: &mut Viewer, event, tx| {
-            let point = Vec2::new(event.x, event.y);
-            let cursor = Cursor { point, size };
-            viewer.navigation.current = (!cube::contains(point, window)).then_some(cursor);
-            if viewer.navigation.current.is_some() && cursor.hit(viewer).is_some() {
-                viewer.navigation.last_surface = Some(cursor);
-            }
-            tx.live_only();
-        })
         .on_hover_change(|viewer: &mut Viewer, inside, tx| {
-            if !inside {
-                viewer.navigation.clear_pointer();
-            }
+            viewer.navigation.inside = inside;
             tx.live_only();
         })
         .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])

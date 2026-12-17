@@ -1,8 +1,5 @@
-use glam::{Mat3, Mat4, Vec2, Vec3, camera::rh};
-use std::{
-    f32::consts::{FRAC_PI_2, TAU},
-    time::Instant,
-};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3, camera::rh};
+use std::{f32::consts::TAU, time::Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -53,25 +50,10 @@ fn axes(direction: Vec3) -> Mat3 {
     Mat3::from_cols(right, back.cross(right), back)
 }
 
-fn pitch(axes: Mat3) -> f32 {
-    let back = axes.z_axis;
-    back.z.atan2(back.truncate().length())
-}
-
-fn rotate(right: Vec3, yaw: f32, elevation: f32) -> Mat3 {
-    let right = (Mat3::from_rotation_z(yaw) * right).normalize();
-    let (sin, cos) = elevation.clamp(-FRAC_PI_2, FRAC_PI_2).sin_cos();
-    let back = right.cross(Vec3::Z) * cos.max(0.0) + Vec3::Z * sin;
-    Mat3::from_cols(right, back.cross(right), back)
-}
-
 impl Pose {
     fn interpolate(self, to: Self, t: f32) -> Self {
-        // Follow the shorter azimuth arc and stay upright, including at the poles.
-        let a = self.axes.x_axis;
-        let b = to.axes.x_axis;
-        let yaw = a.cross(b).z.atan2(a.dot(b));
-        let elevation = pitch(self.axes) * (1.0 - t) + pitch(to.axes) * t;
+        let from = Quat::from_mat3(&self.axes);
+        let target = Quat::from_mat3(&to.axes);
         let scale = self.scale * (to.scale / self.scale).powf(t);
         // Pan in screen space. A tiny face near the cursor should approach
         // the center as we zoom in, never travel offscreen first.
@@ -81,7 +63,7 @@ impl Pose {
             t * scale / to.scale
         };
         Self {
-            axes: rotate(a, yaw * t, elevation),
+            axes: Mat3::from_quat(from.slerp(target, t).normalize()),
             pivot: self.pivot.lerp(to.pivot, travel),
             offset: self.offset.lerp(to.offset, travel),
             scale,
@@ -342,7 +324,9 @@ impl Camera {
         if restored {
             self.toggle_projection();
         }
-        self.pose.axes = rotate(self.right(), -dx * TAU, pitch(self.pose.axes) + dy * TAU);
+        // Rotate about screen axes so dragging stays consistent even upside down.
+        let delta = Quat::from_scaled_axis(Vec3::new(-dy, -dx, 0.) * TAU);
+        self.pose.axes = Mat3::from_quat((Quat::from_mat3(&self.pose.axes) * delta).normalize());
         restored
     }
 

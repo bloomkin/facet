@@ -94,3 +94,25 @@ fn interrupt_then_snap_to_opposite_pole_without_losing_fit_or_orientation() {
     assert_eq!(camera.target(), Vec3::ZERO);
     assert!(camera.view_projection(1.).is_finite());
 }
+
+#[test]
+fn orbit_crosses_both_poles_and_keeps_screen_relative_controls() {
+    let mut camera = Camera::default();
+    camera.set_view(View::Front);
+    camera.finish_animation();
+    for direction in [Vec3::Z, Vec3::Y, -Vec3::Z, -Vec3::Y] {
+        for _ in 0..32 {
+            camera.orbit(0., 1. / 128.);
+        }
+        assert!(camera.back().abs_diff_eq(direction, 1e-5));
+        assert!(camera.right().abs_diff_eq(Vec3::X, 1e-5));
+        // Fit must preserve the current orientation throughout its animation.
+        camera.fit();
+        let start = camera.motion.as_ref().unwrap().start;
+        camera.advance(start + Duration::from_millis(125));
+        assert!(camera.back().abs_diff_eq(direction, 1e-5));
+        camera.orbit(0.25, 0.);
+        assert!(camera.back().abs_diff_eq(-Vec3::X, 1e-5));
+        camera.orbit(-0.25, 0.);
+    }
+}

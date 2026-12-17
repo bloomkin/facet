@@ -1,0 +1,180 @@
+name: Release macOS
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate release tag and configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cargo pkgid --locked | sed 's/.*[#@]//')"
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected a stable version tag matching Cargo.toml (v$version)." >&2
+            exit 1
+          fi
+          : "${SPARKLE_PUBLIC_KEY:?Set the SPARKLE_PUBLIC_KEY repository variable}"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install Rust standard library notices
+        run: rustup component add rust-docs
+
+      - name: Build signed app and disk image
+        id: package
+        shell: bash
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          SPARKLE_FEED_URL: ${{ github.server_url }}/${{ github.repository }}/releases/latest/download/appcast.xml
+        run: |
+          set -euo pipefail
+          : "${MACOS_CERTIFICATE_P12_BASE64:?Set the Developer ID certificate secret}"
+          : "${MACOS_CERTIFICATE_PASSWORD:?Set the certificate export password secret}"
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/facet-signing.XXXXXX")"
+          keychain="$signing_dir/release.keychain-db"
+          trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$signing_dir"' EXIT
+          password="$(openssl rand -hex 24)"
+          printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$signing_dir/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$signing_dir/certificate.p12" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          MACOS_SIGN_IDENTITY="$(security find-identity -v -p codesigning "$keychain" |
+            awk '/Developer ID Application:/ { print $2 }')"
+          if [[ ! "$MACOS_SIGN_IDENTITY" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+            echo "Expected one valid Developer ID Application identity." >&2
+            exit 1
+          fi
+          export MACOS_SIGN_IDENTITY
+          unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
+          # Let dmgbuild and Cargo create normal-permission bundles.
+          umask 022
+          packaging/macos/package.sh distribution
+
+      - name: Notarize and validate the DMG
+        shell: bash
+        env:
+          DMG: ${{ steps.package.outputs.dmg }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_NOTARY_KEY_BASE64:?Set the notarization API key secret}"
+          : "${APPLE_NOTARY_KEY_ID:?Set the notarization key ID secret}"
+          : "${APPLE_NOTARY_ISSUER_ID:?Set the notarization issuer ID secret}"
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/facet-notary.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$APPLE_NOTARY_KEY_BASE64" | base64 --decode > "$key"
+          auth=(--key "$key" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID")
+          result="$(xcrun notarytool submit "$DMG" "${auth[@]}" --wait --timeout 30m --output-format json)"
+          printf '%s\n' "$result"
+          if [[ "$(jq -r .status <<< "$result")" != "Accepted" ]]; then
+            id="$(jq -er .id <<< "$result")"
+            xcrun notarytool log "$id" "${auth[@]}"
+            exit 1
+          fi
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+
+      - name: Generate the release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$GITHUB_REF_NAME" --jq .body > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Download the previous stable release
+        id: previous
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -sr --arg current "$GITHUB_REF_NAME" '
+              def version: ltrimstr("v") | split(".") | map(tonumber);
+              [.[][] | select(.draft == false and .prerelease == false)
+                | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                | select((.tag_name | version) < ($current | version))]
+              | max_by(.tag_name | version)
+              | .tag_name as $tag
+              | .assets[]?
+              | select(.name == "Facet-\($tag | ltrimstr("v"))-arm64.dmg" and .state == "uploaded")
+              | [$tag, .name] | @tsv')"
+          if [[ -z "$previous" ]]; then
+            echo "No previous stable release DMG found. Publishing the full update."
+            exit 0
+          fi
+          IFS=$'\t' read -r previous_tag previous_asset <<< "$previous"
+          previous_dir="$(mktemp -d "$RUNNER_TEMP/facet-previous.XXXXXX")"
+          gh release download "$previous_tag" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$previous_asset" --dir "$previous_dir"
+          printf 'dmg=%s\n' "$previous_dir/$previous_asset" >> "$GITHUB_OUTPUT"
+
+      - name: Generate the signed appcast
+        id: appcast
+        shell: bash
+        env:
+          DMG: ${{ steps.package.outputs.dmg }}
+          PREVIOUS_DMG: ${{ steps.previous.outputs.dmg }}
+          SPARKLE_BIN: ${{ steps.package.outputs.sparkle_bin }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          release_dir="$(mktemp -d "$RUNNER_TEMP/facet-release.XXXXXX")"
+          dmg="$release_dir/$(basename "$DMG")"
+          cp "$DMG" "$dmg"
+          cp "$RUNNER_TEMP/release-notes.md" "${dmg%.dmg}.md"
+          packaging/macos/sign-appcast.sh "$SPARKLE_BIN" "$dmg" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+            "${GITHUB_REF_NAME#v}" "$PREVIOUS_DMG"
+          printf 'dmg=%s\nfeed=%s\n' "$dmg" "$release_dir/appcast.xml" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release assets together
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG: ${{ steps.appcast.outputs.dmg }}
+          APPCAST: ${{ steps.appcast.outputs.feed }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if is_draft="$(gh release view "$tag" --json isDraft --jq .isDraft)"; then
+            if [[ "$is_draft" != true ]]; then
+              echo "Release $tag is already published." >&2
+              exit 1
+            fi
+          else
+            gh release create "$tag" --verify-tag --draft --title "Facet ${tag#v}" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+          shopt -s nullglob
+          assets=("$DMG" "$APPCAST" "$(dirname "$APPCAST")/"*.delta)
+          gh release upload "$tag" "${assets[@]}" --clobber
+          gh release edit "$tag" --draft=false --latest

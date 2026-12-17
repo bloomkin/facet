@@ -21,6 +21,16 @@
 		<key>RUNE_LAUNCH_PLAIN</key>
 		<string>1</string>
 	</dict>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

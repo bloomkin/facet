@@ -11,15 +11,10 @@ use rune::{
 const SAMPLES: u32 = 4;
 const DEPTH: gpu::TextureFormat = gpu::TextureFormat::Depth32Float;
 
+#[derive(Default)]
 pub struct Renderer {
-    mesh: Mesh,
+    mesh: Option<Mesh>,
     scene: Option<Scene>,
-}
-
-impl Renderer {
-    pub fn new(mesh: Mesh) -> Self {
-        Self { mesh, scene: None }
-    }
 }
 
 impl Compositor<Viewer> for Renderer {
@@ -35,15 +30,19 @@ impl Compositor<Viewer> for Renderer {
         {
             self.release_gpu();
         }
-        if let Some(mesh) = frame.rt.state.pending_mesh.take() {
+        if let Some(doc) = &mut frame.rt.state.document
+            && let Some(mesh) = doc.pending_mesh.take()
+        {
             if let Some(scene) = &mut self.scene {
                 scene.vertices = vertex_buffer(frame.device, &mesh);
             }
-            self.mesh = mesh;
+            self.mesh = Some(mesh);
         }
-        let scene = self
-            .scene
-            .get_or_insert_with(|| Scene::new(frame, &self.mesh));
+        let Some(mesh) = &self.mesh else {
+            frame.draw_ui();
+            return;
+        };
+        let scene = self.scene.get_or_insert_with(|| Scene::new(frame, mesh));
         if scene.targets.size != frame.size {
             scene.targets = Targets::new(frame);
         }
@@ -87,7 +86,7 @@ impl Compositor<Viewer> for Renderer {
         pass.set_pipeline(&scene.pipeline);
         pass.set_bind_group(0, &scene.bindings, &[]);
         pass.set_vertex_buffer(0, scene.vertices.slice(..));
-        pass.draw(0..self.mesh.vertices.len() as u32, 0..1);
+        pass.draw(0..mesh.vertices.len() as u32, 0..1);
     }
 }
 

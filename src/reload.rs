@@ -18,7 +18,6 @@ impl Reload {
         path: PathBuf,
         on_load: impl Fn(io::Result<Mesh>) + Send + 'static,
     ) -> io::Result<(Option<Self>, Mesh)> {
-        let path = std::path::absolute(path)?;
         // Register first so edits made during the initial parse are queued.
         let watch = watch(&path);
         let mesh = Mesh::load(&path)?;

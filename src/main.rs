@@ -1,4 +1,5 @@
 mod camera;
+mod macos;
 mod mesh;
 mod reload;
 mod renderer;
@@ -8,13 +9,73 @@ use camera::Camera;
 use mesh::Mesh;
 use reload::Reload;
 use renderer::Renderer;
-use rune::{App, AppSpec, Chrome, Cx, El, Key, el};
-use std::{env, path::PathBuf, process::ExitCode};
+use rune::{App, AppHandle, AppSpec, Chrome, Cx, El, Key, Tx, WindowSpec, el};
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
-#[derive(Default)]
 struct Viewer {
+    handle: AppHandle<Viewer>,
     camera: Camera,
+    document: Option<Document>,
+}
+
+struct Document {
+    path: PathBuf,
     pending_mesh: Option<Mesh>,
+    _watcher: Option<Reload>,
+}
+
+impl Document {
+    fn load(path: &Path, handle: AppHandle<Viewer>) -> io::Result<Self> {
+        let path = std::path::absolute(path)?;
+        let (watcher, mesh) = Reload::start(path.clone(), move |result| {
+            handle.update(move |viewer, tx| {
+                let Some(doc) = &mut viewer.document else {
+                    return;
+                };
+                match result {
+                    Ok(mesh) => {
+                        doc.pending_mesh = Some(mesh);
+                        tx.set_title(doc.title());
+                    }
+                    Err(error) => {
+                        eprintln!("facet: {}: {error}", doc.path.display());
+                        tx.set_title(format!(
+                            "{} — Reload failed, showing last valid model",
+                            doc.title()
+                        ));
+                    }
+                }
+            });
+        })?;
+        Ok(Self {
+            path,
+            pending_mesh: Some(mesh),
+            _watcher: watcher,
+        })
+    }
+
+    fn title(&self) -> String {
+        self.path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+impl Viewer {
+    fn show_document(&self, tx: &mut Tx) {
+        if let Some(doc) = &self.document {
+            tx.set_title(doc.title());
+            tx.set_represented_file(Some(doc.path.clone()));
+            macos::note_opened(&doc.path, &self.handle);
+        }
+    }
 }
 
 fn view(_: &Viewer, cx: &mut Cx<Viewer>) -> El {
@@ -23,6 +84,7 @@ fn view(_: &Viewer, cx: &mut Cx<Viewer>) -> El {
 
     el().w_full()
         .h_full()
+        .on_drop_files(open_files)
         .on_drag(move |viewer: &mut Viewer, drag, _| {
             // Rune reports cumulative travel from the start of the drag.
             let [x, y] = drag.data_xy();
@@ -50,14 +112,34 @@ fn view(_: &Viewer, cx: &mut Cx<Viewer>) -> El {
         })
 }
 
-fn main() -> ExitCode {
-    let mut args = env::args_os().skip(1);
-    let (Some(path), None) = (args.next(), args.next()) else {
-        eprintln!("Usage: facet <model.stl|model.step|model.stp>");
-        return ExitCode::from(2);
-    };
-    let path = PathBuf::from(path);
-    let mut spec = AppSpec::new("Facet", (1024.0, 768.0), Viewer::default, view);
+fn open_files(viewer: &mut Viewer, paths: &[PathBuf], tx: &mut Tx) {
+    for path in paths {
+        // Reuse the initial picker window, then open each document independently.
+        if viewer.document.is_none() {
+            match Document::load(path, viewer.handle.clone()) {
+                Ok(doc) => {
+                    viewer.document = Some(doc);
+                    viewer.show_document(tx);
+                }
+                Err(error) => macos::show_error(path, &error),
+            }
+        } else {
+            match window(Some(path)) {
+                Ok(spec) => {
+                    rune::open_window(spec);
+                }
+                Err(error) => macos::show_error(path, &error),
+            }
+        }
+    }
+    if viewer.document.is_none() {
+        tx.close_window();
+    }
+}
+
+fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+    let mut spec = AppSpec::without_init("Facet", (1024.0, 768.0), view);
     spec.on_key = Some(|viewer, event, _| {
         if matches!(&event.key, Key::Text(s) if s.eq_ignore_ascii_case("f")) {
             viewer.camera = Camera::default();
@@ -65,30 +147,55 @@ fn main() -> ExitCode {
         }
         false
     });
-    let app = App::new(spec).args([]).chrome(Chrome {
+    let mut app = App::new(spec).chrome(Chrome {
         full_size_content: false,
         ..Chrome::default()
     });
     let handle = app.handle();
-    let name = path.display().to_string();
-    let (_watcher, mesh) = match Reload::start(path.clone(), move |result| {
-        if let Err(error) = &result {
-            eprintln!("facet: {name}: {error}");
-        }
-        handle.update(move |viewer, tx| match result {
-            Ok(mesh) => {
-                viewer.pending_mesh = Some(mesh);
-                tx.set_title("Facet");
-            }
-            Err(_) => tx.set_title("Facet — Reload failed, showing last valid model"),
+    let document = if let Some(path) = path {
+        let doc = Document::load(path, handle.clone())?;
+        handle.update(|viewer, tx| viewer.show_document(tx));
+        Some(doc)
+    } else {
+        // Rune delivers files from a Finder launch before the first frame.
+        let ready = handle.clone();
+        app = app.on_ready(move |_| {
+            ready.update(|viewer, tx| {
+                if viewer.document.is_none() {
+                    macos::choose_files(tx);
+                }
+            });
         });
-    }) {
-        Ok(model) => model,
-        Err(error) => {
-            eprintln!("facet: {}: {error}", path.display());
-            return ExitCode::FAILURE;
-        }
+        None
     };
-    app.compositor(Renderer::new(mesh)).run();
-    ExitCode::SUCCESS
+    let viewer = Viewer {
+        handle,
+        camera: Camera::default(),
+        document,
+    };
+    let app = macos::configure(app.with_state(viewer).compositor(Renderer::default()));
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    Ok(WindowSpec::from_app(format!("document-{id}"), app))
+}
+
+fn main() -> ExitCode {
+    let mut windows = Vec::new();
+    let mut status = ExitCode::SUCCESS;
+    for path in env::args_os().skip(1).map(PathBuf::from) {
+        match window(Some(&path)) {
+            Ok(spec) => windows.push(spec),
+            Err(error) => {
+                eprintln!("facet: {}: {error}", path.display());
+                status = ExitCode::FAILURE;
+            }
+        }
+    }
+    if windows.is_empty() {
+        if status == ExitCode::FAILURE {
+            return status;
+        }
+        windows.push(window(None).unwrap());
+    }
+    rune::run_windows_with_args(Default::default(), [], move |_| windows);
+    status
 }

@@ -8,5 +8,10 @@ bytemuck = { version = "1", features = ["derive"] }
 cadrum = { version = "=0.9.3", default-features = false }
 glam = "0.34"
 notify = "9"
-rune = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", default-features = false, features = ["desktop-shell", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", default-features = false, features = ["native-file-dialog", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler"] }
 stl_io = "0.11"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSDocumentController", "NSAlert", "NSWindow", "NSResponder", "NSApplication", "NSControl", "NSButton", "NSView", "std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSURL", "NSArray", "NSString", "NSObject", "std"] }

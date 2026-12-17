@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+
+output="$1"
+resources="$2"
+packaging_dir="$(dirname "$0")"
+target=aarch64-apple-darwin
+about_version=0.9.3
+about_sha256=45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349
+about_name="cargo-about-$about_version-$target"
+archive="$output/$about_name.tar.gz"
+rust_copyright="$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
+
+if [[ ! -s "$rust_copyright" ]]; then
+    echo "Install the Rust standard library notices with rustup component add rust-docs." >&2
+    exit 1
+fi
+
+if [[ ! -f "$archive" ]]; then
+    curl --fail --location --silent --show-error --retry 3 \
+        "https://github.com/EmbarkStudios/cargo-about/releases/download/$about_version/$about_name.tar.gz" \
+        --output "$archive.partial"
+    mv "$archive.partial" "$archive"
+fi
+printf '%s  %s\n' "$about_sha256" "$archive" | shasum -a 256 --check
+tar -xzf "$archive" -C "$output" "$about_name/cargo-about"
+"$output/$about_name/cargo-about" about generate --locked --fail --target "$target" \
+    --config "$packaging_dir/about.toml" "$packaging_dir/dependency-notices.hbs" \
+    --output-file "$resources/Rust-dependency-notices.txt"
+
+# Cargo metadata identifies the Rune checkout used by the locked build.
+rune_manifest=$(cargo metadata --locked --format-version 1 --filter-platform "$target" |
+    python3 -c 'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune"))')
+rune_root="$(dirname "$rune_manifest")/../.."
+cp "$rune_root/LICENSE" "$resources/Rune-LICENSE.txt"
+cp "$rune_root/THIRD_PARTY_NOTICES.md" "$resources/Rune-THIRD-PARTY-NOTICES.md"
+cp "$rust_copyright" "$resources/Rust-standard-library-COPYRIGHT.html"
+
+# Cadrum links OCCT statically, outside the Cargo dependency graph.
+occt="${OCCT_ROOT:-$PWD/target/occt-8_0_2_rev0-aarch64_apple_darwin}/share/doc/opencascade"
+cp "$occt/LICENSE_LGPL_21.txt" "$occt/OCCT_LGPL_EXCEPTION.txt" "$resources/"
+cp "$packaging_dir/OpenCASCADE.txt" "$resources/"

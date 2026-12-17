@@ -107,7 +107,7 @@ impl Viewer {
         if let Some(doc) = &self.document {
             tx.set_title(doc.title());
             tx.set_represented_file(Some(doc.path.clone()));
-            macos::note_opened(&doc.path, &self.handle);
+            macos::note_opened(&doc.path, self);
         }
     }
 }
@@ -227,7 +227,9 @@ fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
         cube_dragging: false,
         document,
     };
-    let app = macos::configure(app.with_state(viewer).compositor(Renderer::default()));
+    let app = macos::configure(app, &viewer)
+        .with_state(viewer)
+        .compositor(Renderer::default());
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     Ok(WindowSpec::from_app(format!("document-{id}"), app))
 }

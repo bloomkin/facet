@@ -10,7 +10,7 @@ use crate::{
 use rune::{Align, Color, Cx, El, Icon, Side, TextStyle, Tx, col, el, icon, row, spacer, text};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Panel {
+pub enum Panel {
     Views,
     Colors,
     Info,
@@ -18,15 +18,19 @@ enum Panel {
 
 #[derive(Default)]
 pub struct State {
-    panel: Option<Panel>,
+    pub panel: Option<Panel>,
 }
 
 pub fn dismiss(viewer: &mut Viewer) -> bool {
-    viewer.toolbar.panel.take().is_some()
+    if viewer.toolbar.panel.take().is_none() {
+        return false;
+    }
+    crate::macos::refresh(viewer);
+    true
 }
 
 #[derive(Clone, Copy)]
-enum Action {
+pub enum Action {
     Fit,
     Projection,
     Grid,
@@ -36,7 +40,7 @@ enum Action {
 }
 
 impl Action {
-    fn apply(self, viewer: &mut Viewer) {
+    pub fn apply(self, viewer: &mut Viewer) {
         let open = viewer.toolbar.panel.take();
         match self {
             Self::Fit => viewer.camera.fit(),
@@ -46,22 +50,29 @@ impl Action {
             Self::Mode(mode) => viewer.display.mode = mode,
             Self::Panel(panel) => viewer.toolbar.panel = (open != Some(panel)).then_some(panel),
         }
+        crate::macos::refresh(viewer);
     }
 }
 
+pub const COMMANDS: &[(Action, &str, &str)] = &[
+    (Action::Fit, "Fit Model", "f"),
+    (Action::Panel(Panel::Views), "Views", "v"),
+    (Action::Projection, "Orthographic Projection", "p"),
+    (Action::Mode(Mode::Solid), "Solid", "1"),
+    (Action::Mode(Mode::Edges), "Solid with Edges", "2"),
+    (Action::Mode(Mode::Wireframe), "Wireframe", "3"),
+    (Action::Grid, "Show Grid", "g"),
+    (Action::Axes, "Show Axes", "a"),
+    (Action::Panel(Panel::Colors), "Colors", "c"),
+    (Action::Panel(Panel::Info), "Model Information", "i"),
+];
+
 pub fn key(viewer: &mut Viewer, key: &str) -> bool {
-    let action = match key {
-        "f" | "F" => Action::Fit,
-        "p" | "P" => Action::Projection,
-        "g" | "G" => Action::Grid,
-        "a" | "A" => Action::Axes,
-        "1" => Action::Mode(Mode::Solid),
-        "2" => Action::Mode(Mode::Edges),
-        "3" => Action::Mode(Mode::Wireframe),
-        "v" | "V" => Action::Panel(Panel::Views),
-        "c" | "C" => Action::Panel(Panel::Colors),
-        "i" | "I" => Action::Panel(Panel::Info),
-        _ => return false,
+    let Some((action, _, _)) = COMMANDS
+        .iter()
+        .find(|(_, _, shortcut)| key.eq_ignore_ascii_case(shortcut))
+    else {
+        return false;
     };
     action.apply(viewer);
     true
@@ -257,6 +268,30 @@ fn views_panel(t: &Theme) -> El {
     menu
 }
 
+pub fn swatches() -> impl Iterator<Item = (&'static str, Option<Color>)> {
+    [
+        ("Default", None),
+        ("Graphite", Some(0x252731)),
+        ("Slate", Some(0x67788f)),
+        ("White", Some(0xf3f4f6)),
+        ("Blue", Some(0x679ffc)),
+        ("Jade", Some(0x55c5a6)),
+        ("Amber", Some(0xf5b45e)),
+        ("Rose", Some(0xf381aa)),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name, value.map(Color::srgb)))
+}
+
+pub fn select_color(viewer: &mut Viewer, model: bool, rgb: Option<[f32; 3]>) {
+    if model {
+        viewer.display.model = rgb;
+    } else {
+        viewer.display.background = rgb;
+    }
+    crate::macos::refresh(viewer);
+}
+
 fn colors(t: &Theme, viewer: &Viewer) -> El {
     let mut panel = col().padding(14.0).gap(8.0);
     for (name, current, model) in [
@@ -264,17 +299,7 @@ fn colors(t: &Theme, viewer: &Viewer) -> El {
         ("Background", viewer.display.background, false),
     ] {
         let mut line = row().gap(4.0);
-        for (title, value) in [
-            ("Default", None),
-            ("Graphite", Some(0x252731)),
-            ("Slate", Some(0x67788f)),
-            ("White", Some(0xf3f4f6)),
-            ("Blue", Some(0x679ffc)),
-            ("Jade", Some(0x55c5a6)),
-            ("Amber", Some(0xf5b45e)),
-            ("Rose", Some(0xf381aa)),
-        ] {
-            let paint = value.map(Color::srgb);
+        for (title, paint) in swatches() {
             let rgb = paint.map(|c| [c.r, c.g, c.b]);
             let selected = rgb == current;
             let mut swatch = row()
@@ -315,11 +340,7 @@ fn colors(t: &Theme, viewer: &Viewer) -> El {
             }
             line = line.child(swatch.on_press(move |s: &mut Viewer, tx: &mut Tx| {
                 tx.instant();
-                if model {
-                    s.display.model = rgb
-                } else {
-                    s.display.background = rgb
-                }
+                select_color(s, model, rgb);
             }));
         }
         panel = panel.child(caption(name, t.foreground)).child(line);

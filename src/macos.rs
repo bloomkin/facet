@@ -1,24 +1,29 @@
 mod updater;
 
-use crate::{Viewer, camera::View, open_files};
+use crate::{
+    Mode, Viewer,
+    camera::View,
+    open_files,
+    toolbar::{self, Action, Panel},
+};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSAlert, NSDocumentController};
 use objc2_foundation::{NSString, NSURL};
-use rune::{App, AppHandle, FileDialogOptions, MenuItem, Tx};
+use rune::{App, FileDialogOptions, MenuItem, Tx};
 use std::{io, path::Path};
 
-pub fn configure(mut app: App<Viewer>) -> App<Viewer> {
+pub fn configure(mut app: App<Viewer>, viewer: &Viewer) -> App<Viewer> {
     if updater::configured() {
         app.handle().update(|_, _| updater::start());
     }
-    for item in menu() {
+    for item in menu(viewer) {
         app = app.menu_item(item);
     }
     app.on_open_files(open_files)
         .on_focus(|viewer, focused, _| {
             // Each window owns its Rune menu, but AppKit shares one recent document list.
             if focused {
-                refresh(&viewer.handle);
+                refresh(viewer);
             }
         })
 }
@@ -38,40 +43,108 @@ fn documents() -> Retained<NSDocumentController> {
     NSDocumentController::sharedDocumentController(MainThreadMarker::new().unwrap())
 }
 
-pub fn note_opened(path: &Path, handle: &AppHandle<Viewer>) {
+pub fn note_opened(path: &Path, viewer: &Viewer) {
     if let Some(url) = NSURL::from_file_path(path) {
         documents().noteNewRecentDocumentURL(&url);
-        refresh(handle);
+        refresh(viewer);
     }
 }
 
-fn refresh(handle: &AppHandle<Viewer>) {
-    if let Err(error) = handle.set_menu(menu()) {
+pub fn refresh(viewer: &Viewer) {
+    if let Err(error) = viewer.handle.set_menu(menu(viewer)) {
         eprintln!("facet: {error}");
     }
 }
 
-fn menu() -> Vec<MenuItem<Viewer>> {
+fn menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
     let mut items = vec![
         MenuItem::new("Open…", |_, tx| choose_files(tx))
             .key_equivalent("mod+o".parse().unwrap())
             .menu("File"),
         MenuItem::submenu("Open Recent", recent_items()).menu("File"),
     ];
-    for (index, (view, label)) in View::STANDARD.into_iter().enumerate() {
-        items.push(
-            MenuItem::with_action(label, move |viewer: &mut Viewer, tx| {
-                viewer.select_view(view, tx)
-            })
-            .key_equivalent(format!("mod+{}", index + 1).parse().unwrap())
-            .menu("View"),
-        );
-    }
+    items.extend(view_menu(viewer));
     if updater::configured() {
         items.push(MenuItem::new("Check for Updates…", |_, _| {
             updater::check()
         }));
     }
+    items
+}
+
+fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
+    let mut items = Vec::new();
+    let enabled = viewer.document.is_some();
+    for &(action, label, key) in toolbar::COMMANDS {
+        if matches!(
+            action,
+            Action::Projection
+                | Action::Mode(Mode::Solid)
+                | Action::Grid
+                | Action::Panel(Panel::Colors)
+        ) {
+            items.push(MenuItem::separator().menu("View"));
+        }
+        let item = MenuItem::with_action(label, move |s: &mut Viewer, tx| {
+            tx.instant();
+            action.apply(s);
+        })
+        .menu("View")
+        .enabled(enabled)
+        .key_equivalent(key.parse().unwrap())
+        .keys_first();
+        items.push(match action {
+            Action::Fit => item,
+            Action::Projection => item.checked(viewer.camera.orthographic),
+            Action::Mode(mode) => item.checked(viewer.display.mode == mode),
+            Action::Grid => item.checked(viewer.display.grid),
+            Action::Axes => item.checked(viewer.display.axes),
+            Action::Panel(panel) => item.checked(viewer.toolbar.panel == Some(panel)),
+        });
+        if matches!(action, Action::Panel(Panel::Views)) {
+            for (index, (view, label)) in View::STANDARD.into_iter().enumerate() {
+                items.push(
+                    MenuItem::with_action(label, move |viewer: &mut Viewer, tx| {
+                        viewer.select_view(view, tx)
+                    })
+                    .key_equivalent(format!("mod+{}", index + 1).parse().unwrap())
+                    .enabled(enabled)
+                    .menu("View"),
+                );
+            }
+        }
+        if matches!(action, Action::Panel(Panel::Colors)) {
+            for (name, model, current) in [
+                ("Model Color", true, viewer.display.model),
+                ("Background Color", false, viewer.display.background),
+            ] {
+                let colors = toolbar::swatches().map(|(title, paint)| {
+                    let rgb = paint.map(|c| [c.r, c.g, c.b]);
+                    MenuItem::with_action(title, move |s, tx| {
+                        tx.instant();
+                        toolbar::select_color(s, model, rgb);
+                    })
+                    .id(format!("{name}-{title}"))
+                    .checked(current == rgb)
+                });
+                items.push(
+                    MenuItem::submenu(name, colors)
+                        .enabled(enabled)
+                        .menu("View"),
+                );
+            }
+        }
+    }
+    items.push(
+        MenuItem::new("Close Panel", |s, tx| {
+            tx.instant();
+            toolbar::dismiss(s);
+        })
+        .enabled(viewer.toolbar.panel.is_some())
+        .key_equivalent("escape".parse().unwrap())
+        .keys_first()
+        .menu("View"),
+    );
     items
 }
 
@@ -114,7 +187,7 @@ fn recent_items() -> Vec<MenuItem<Viewer>> {
         MenuItem::new("Clear Menu", |viewer: &mut Viewer, _| {
             // SAFETY: AppKit permits a nil sender for this action.
             unsafe { documents().clearRecentDocuments(None) };
-            refresh(&viewer.handle);
+            refresh(viewer);
         })
         .enabled(!paths.is_empty()),
     );

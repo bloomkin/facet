@@ -4,14 +4,14 @@ Facet is a macOS 3D viewer built with Rust, Rune and Metal. It opens binary and 
 
 ## Run
 
-Install Rust and the Xcode Command Line Tools. The first build downloads prebuilt Open CASCADE libraries from GitHub through Cadrum.
+Install Rust and select Xcode 26 or newer with Icon Composer. The first build downloads prebuilt Open CASCADE libraries from GitHub through Cadrum.
 
 ```sh
 cargo run --release
 cargo run --release -- part.stl assembly.step
 ```
 
-With Xcode 26 or newer selected, run `packaging/macos/package.sh` to build the locally signed `target/release/Facet.app`. On macOS 26 and later, its icon follows the system’s icon appearance setting.
+Run `packaging/macos/package.sh` to build the locally signed `target/release/Facet.app`. While Facet runs, its Dock icon follows the system’s light or dark appearance. Finder uses the native bundle icon.
 
 ## Open and inspect models
 

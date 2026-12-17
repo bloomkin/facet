@@ -196,6 +196,12 @@ fn main() -> ExitCode {
         }
         windows.push(window(None).unwrap());
     }
+    if let Err(error) = rune::set_app_icon_choice(rune::AppIcon::Pair {
+        light: include_bytes!(concat!(env!("OUT_DIR"), "/Default.png")).to_vec(),
+        dark: include_bytes!(concat!(env!("OUT_DIR"), "/Dark.png")).to_vec(),
+    }) {
+        eprintln!("facet: {error}");
+    }
     rune::run_windows_with_args(Default::default(), [], move |_| windows);
     status
 }

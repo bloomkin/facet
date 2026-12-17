@@ -41,7 +41,6 @@ dependencies = [
  "bytemuck",
  "glam",
  "rune",
- "rune-gpu",
  "stl_io",
 ]
 

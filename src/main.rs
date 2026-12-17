@@ -228,6 +228,14 @@ fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
 }
 
 fn main() -> ExitCode {
+    // Bound concurrent OpenCascade scratch space across all windows. The 400-part
+    // assembly benchmark plateaued at 12 workers on a 20-core M1 Ultra.
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(workers.min(12))
+        .build_global()
+        .expect("Initialize model import workers");
+
     let mut windows = Vec::new();
     let mut status = ExitCode::SUCCESS;
     for path in env::args_os().skip(1).map(PathBuf::from) {

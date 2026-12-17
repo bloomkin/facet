@@ -1,5 +1,8 @@
-use glam::{Mat3, Mat4, Quat, Vec2, Vec3, camera::rh};
-use std::{f32::consts::TAU, time::Instant};
+use glam::{Mat3, Mat4, Vec2, Vec3, camera::rh};
+use std::{
+    f32::consts::{PI, TAU},
+    time::Instant,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -50,10 +53,29 @@ fn axes(direction: Vec3) -> Mat3 {
     Mat3::from_cols(right, back.cross(right), back)
 }
 
+// Keep the right axis horizontal. The sign of up.z distinguishes the two
+// sides of a pole, so pitch can continue through a full revolution.
+fn pitch(axes: Mat3) -> f32 {
+    axes.z_axis.z.atan2(axes.y_axis.z)
+}
+
+fn turntable(right: Vec3, yaw: f32, elevation: f32) -> Mat3 {
+    let right = (Mat3::from_rotation_z(yaw) * right).normalize();
+    let (sin, cos) = elevation.sin_cos();
+    let back = right.cross(Vec3::Z) * cos + Vec3::Z * sin;
+    Mat3::from_cols(right, back.cross(right), back)
+}
+
 impl Pose {
     fn interpolate(self, to: Self, t: f32) -> Self {
-        let from = Quat::from_mat3(&self.axes);
-        let target = Quat::from_mat3(&to.axes);
+        let right = self.axes.x_axis;
+        let target = to.axes.x_axis;
+        let yaw = right.cross(target).z.atan2(right.dot(target));
+        let elevation = pitch(self.axes);
+        let mut tilt = pitch(to.axes) - elevation;
+        if tilt.abs() > PI {
+            tilt -= TAU.copysign(tilt);
+        }
         let scale = self.scale * (to.scale / self.scale).powf(t);
         // Pan in screen space. A tiny face near the cursor should approach
         // the center as we zoom in, never travel offscreen first.
@@ -63,7 +85,7 @@ impl Pose {
             t * scale / to.scale
         };
         Self {
-            axes: Mat3::from_quat(from.slerp(target, t).normalize()),
+            axes: turntable(right, yaw * t, elevation + tilt * t),
             pivot: self.pivot.lerp(to.pivot, travel),
             offset: self.offset.lerp(to.offset, travel),
             scale,
@@ -324,9 +346,9 @@ impl Camera {
         if restored {
             self.toggle_projection();
         }
-        // Rotate about screen axes so dragging stays consistent even upside down.
-        let delta = Quat::from_scaled_axis(Vec3::new(-dy, -dx, 0.) * TAU);
-        self.pose.axes = Mat3::from_quat((Quat::from_mat3(&self.pose.axes) * delta).normalize());
+        // Reverse world-axis yaw when inverted so the model still follows the drag.
+        let yaw = if self.up().z < -f32::EPSILON { dx } else { -dx };
+        self.pose.axes = turntable(self.right(), yaw * TAU, pitch(self.pose.axes) + dy * TAU);
         restored
     }
 

@@ -96,7 +96,7 @@ fn interrupt_then_snap_to_opposite_pole_without_losing_fit_or_orientation() {
 }
 
 #[test]
-fn orbit_crosses_both_poles_and_keeps_screen_relative_controls() {
+fn turntable_crosses_both_poles_without_rolling() {
     let mut camera = Camera::default();
     camera.set_view(View::Front);
     camera.finish_animation();
@@ -112,7 +112,15 @@ fn orbit_crosses_both_poles_and_keeps_screen_relative_controls() {
         camera.advance(start + Duration::from_millis(125));
         assert!(camera.back().abs_diff_eq(direction, 1e-5));
         camera.orbit(0.25, 0.);
-        assert!(camera.back().abs_diff_eq(-Vec3::X, 1e-5));
+        if direction.z == 0. {
+            assert!(camera.back().abs_diff_eq(-Vec3::X, 1e-5));
+        } else {
+            assert!(camera.back().abs_diff_eq(direction, 1e-5));
+        }
         camera.orbit(-0.25, 0.);
+    }
+    for _ in 0..20 {
+        camera.orbit(0.01, 0.005);
+        assert!(camera.right().z.abs() < 1e-6);
     }
 }

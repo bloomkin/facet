@@ -16,6 +16,8 @@ Facet requires a Mac with Apple silicon running macOS 12 or later. To build it l
 
 After installing, choose **Facet → Check for Updates…** to check for a new version.
 
+To open models from Terminal, choose **Facet → Install Command Line Tool…**. Run `facet model.stl` or `facet *.step` from any directory. The same menu lets you uninstall the command.
+
 ## Features
 
 - **STL and STEP support** for binary and ASCII STL files, STEP solids and assemblies, including part positions and face colors.

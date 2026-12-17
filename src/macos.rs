@@ -1,3 +1,4 @@
+mod cli;
 mod updater;
 
 use crate::{
@@ -66,6 +67,7 @@ fn menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
         MenuItem::submenu("Open Recent", recent_items()).menu("File"),
     ];
     items.extend(view_menu(viewer));
+    items.push(cli::menu_item());
     if updater::configured() {
         items.push(MenuItem::new("Check for Updates…", |_, _| {
             updater::check()
@@ -210,11 +212,15 @@ fn recent_items() -> Vec<MenuItem<Viewer>> {
     recent
 }
 
-fn alert(title: &str, detail: &str) {
+fn dialog(title: &str, detail: &str) -> Retained<NSAlert> {
     let alert = NSAlert::new(MainThreadMarker::new().unwrap());
     alert.setMessageText(&NSString::from_str(title));
     alert.setInformativeText(&NSString::from_str(detail));
-    alert.runModal();
+    alert
+}
+
+fn alert(title: &str, detail: &str) {
+    dialog(title, detail).runModal();
 }
 
 pub fn show_error(path: &Path, error: &io::Error) {

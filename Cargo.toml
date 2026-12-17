@@ -1,0 +1,11 @@
+[package]
+name = "facet"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.34"
+rune = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", default-features = false, features = ["desktop-shell", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler"] }
+rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", default-features = false }
+stl_io = "0.11"

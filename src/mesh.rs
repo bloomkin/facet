@@ -11,8 +11,22 @@ pub struct Vertex {
     pub color: [f32; 3],
 }
 
+#[derive(Clone, Copy)]
+pub struct MeshInfo {
+    pub dimensions: [f64; 3],
+    pub triangles: usize,
+    pub millimeters: bool,
+}
+
+pub enum Units {
+    Unspecified,
+    Millimeters,
+}
+
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
+    pub info: MeshInfo,
+    pub min_z: f32,
 }
 
 impl Mesh {
@@ -34,7 +48,7 @@ impl Mesh {
             // STL facet normals can be zero or stale. Rebuild them from winding.
             builder.triangle(triangle?.vertices.map(|v| v.0.map(f64::from)), None, None);
         }
-        builder.finish()
+        builder.finish(Units::Unspecified)
     }
 }
 
@@ -75,7 +89,7 @@ impl MeshBuilder {
         }
     }
 
-    pub fn finish(self) -> io::Result<Mesh> {
+    pub fn finish(self, units: Units) -> io::Result<Mesh> {
         let mut vertices = self.vertices;
         if vertices.is_empty() {
             return Err(io::Error::new(
@@ -94,7 +108,15 @@ impl MeshBuilder {
         for vertex in &mut vertices {
             vertex.position = (offset(vertex) / radius).as_vec3().to_array();
         }
-        Ok(Mesh { vertices })
+        Ok(Mesh {
+            info: MeshInfo {
+                dimensions: (self.max - self.min).to_array(),
+                triangles: vertices.len() / 3,
+                millimeters: matches!(units, Units::Millimeters),
+            },
+            min_z: ((self.min.z - center.z) / radius) as f32,
+            vertices,
+        })
     }
 }
 
@@ -123,7 +145,8 @@ endfacet
 endsolid part",
         );
         let mesh = Mesh::read_stl(&mut input).unwrap();
-        assert_eq!(mesh.vertices.len(), 3);
+        assert_eq!(mesh.info.triangles, 1);
+        assert_eq!(mesh.info.dimensions, [4.0, 3.0, 0.0]);
         assert_eq!(mesh.vertices[0].position, [-0.8, -0.6, 0.0]);
         assert_eq!(mesh.vertices[0].normal, [0.0, 0.0, 1.0]);
     }

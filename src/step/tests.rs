@@ -12,6 +12,8 @@ fn places_and_colors_step_assembly_parts() {
     Solid::write_step(&parts, &mut bytes, Default::default()).unwrap();
     let mesh = super::read(bytes.as_slice()).unwrap();
 
+    assert_eq!(mesh.info.dimensions, [4., 1., 1.]);
+
     // The fitted assembly spans four units along X, with a two-unit gap.
     let radius = 4.5_f32.sqrt();
     for (color, expected) in [([1., 0., 0.], [-2., -1.]), ([0., 0., 1.], [1., 2.])] {

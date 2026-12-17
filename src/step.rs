@@ -1,4 +1,4 @@
-use crate::mesh::{Mesh, MeshBuilder};
+use crate::mesh::{Mesh, MeshBuilder, Units};
 use cadrum::Solid;
 use std::{fs::File, io, path::Path};
 
@@ -20,7 +20,7 @@ fn read(mut input: impl io::Read) -> io::Result<Mesh> {
             .map(|c| [c.r, c.g, c.b].map(rune::color::extended_srgb_decode));
         builder.triangle(points, Some(normals), color);
     }
-    builder.finish()
+    builder.finish(Units::Millimeters)
 }
 
 #[cfg(test)]

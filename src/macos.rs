@@ -47,7 +47,22 @@ fn refresh(handle: &AppHandle<Viewer>) {
 }
 
 fn file_menu() -> [MenuItem<Viewer>; 2] {
-    let paths: Vec<_> = documents()
+    [
+        MenuItem::new("Open…", |_, tx| choose_files(tx))
+            .key_equivalent("mod+o".parse().unwrap())
+            .menu("File"),
+        MenuItem::submenu("Open Recent", recent_items()).menu("File"),
+    ]
+}
+
+fn recent_items() -> Vec<MenuItem<Viewer>> {
+    let controller = documents();
+    if controller.maximumRecentDocumentCount() == 0 {
+        return vec![
+            MenuItem::new("Recent Documents Disabled in System Settings", |_, _| {}).enabled(false),
+        ];
+    }
+    let paths: Vec<_> = controller
         .recentDocumentURLs()
         .to_vec()
         .into_iter()
@@ -83,12 +98,7 @@ fn file_menu() -> [MenuItem<Viewer>; 2] {
         })
         .enabled(!paths.is_empty()),
     );
-    [
-        MenuItem::new("Open…", |_, tx| choose_files(tx))
-            .key_equivalent("mod+o".parse().unwrap())
-            .menu("File"),
-        MenuItem::submenu("Open Recent", recent).menu("File"),
-    ]
+    recent
 }
 
 fn alert(title: &str, detail: &str) {

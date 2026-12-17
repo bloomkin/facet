@@ -7,7 +7,7 @@ mod renderer;
 mod step;
 mod toolbar;
 
-use camera::Camera;
+use camera::{Camera, View};
 use mesh::{Mesh, MeshInfo};
 use reload::Reload;
 use renderer::Renderer;
@@ -95,6 +95,13 @@ impl Document {
 }
 
 impl Viewer {
+    fn select_view(&mut self, view: View, tx: &mut Tx) {
+        tx.instant();
+        self.camera.set_view(view);
+        self.cube_hover = None;
+        toolbar::dismiss(self);
+    }
+
     fn show_document(&self, tx: &mut Tx) {
         if let Some(doc) = &self.document {
             tx.set_title(doc.title());

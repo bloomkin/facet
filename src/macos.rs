@@ -1,6 +1,6 @@
 mod updater;
 
-use crate::{Viewer, open_files};
+use crate::{Viewer, camera::View, open_files};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSAlert, NSDocumentController};
 use objc2_foundation::{NSString, NSURL};
@@ -58,6 +58,15 @@ fn menu() -> Vec<MenuItem<Viewer>> {
             .menu("File"),
         MenuItem::submenu("Open Recent", recent_items()).menu("File"),
     ];
+    for (index, (view, label)) in View::STANDARD.into_iter().enumerate() {
+        items.push(
+            MenuItem::with_action(label, move |viewer: &mut Viewer, tx| {
+                viewer.select_view(view, tx)
+            })
+            .key_equivalent(format!("mod+{}", index + 1).parse().unwrap())
+            .menu("View"),
+        );
+    }
     if updater::configured() {
         items.push(MenuItem::new("Check for Updates…", |_, _| {
             updater::check()

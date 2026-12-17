@@ -9,10 +9,19 @@ pub enum View {
     Right,
     Top,
     Bottom,
-    Isometric,
 }
 
 impl View {
+    // The order also defines the Command-number shortcuts.
+    pub const STANDARD: [(Self, &'static str); 6] = [
+        (Self::Top, "Top"),
+        (Self::Bottom, "Bottom"),
+        (Self::Left, "Left"),
+        (Self::Right, "Right"),
+        (Self::Front, "Front"),
+        (Self::Back, "Back"),
+    ];
+
     pub fn direction(self) -> Vec3 {
         match self {
             Self::Front => -Vec3::Y,
@@ -21,7 +30,6 @@ impl View {
             Self::Right => Vec3::X,
             Self::Top => Vec3::Z,
             Self::Bottom => -Vec3::Z,
-            Self::Isometric => Vec3::new(1.0, -1.0, 1.0),
         }
     }
 }
@@ -43,7 +51,7 @@ impl Default for Camera {
             scale: Self::FIT,
             orthographic: false,
         };
-        camera.set_view(View::Isometric);
+        camera.face(Vec3::new(1.0, -1.0, 1.0));
         camera
     }
 }

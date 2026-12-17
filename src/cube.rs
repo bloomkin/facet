@@ -7,14 +7,6 @@ use rune::{Color, Cursor, El, LineCap, Phase, Shape, TextStyle, canvas, el, text
 
 const SIZE: f32 = 120.0;
 const HALF_EDGE: f32 = 33.0;
-const FACES: [(View, &str); 6] = [
-    (View::Front, "Front"),
-    (View::Back, "Back"),
-    (View::Left, "Left"),
-    (View::Right, "Right"),
-    (View::Top, "Top"),
-    (View::Bottom, "Bottom"),
-];
 
 fn project(camera: &Camera, p: Vec3) -> Vec2 {
     Vec2::splat(SIZE / 2.0) + Vec2::new(camera.right().dot(p), -camera.up().dot(p)) * HALF_EDGE
@@ -38,7 +30,7 @@ fn hit(camera: &Camera, pointer: Vec2) -> Option<Vec3> {
     let origin = camera.right() * offset.x - camera.up() * offset.y;
     let mut best = 9.0;
     let mut result = None;
-    for (view, _) in FACES {
+    for (view, _) in View::STANDARD {
         let normal = view.direction();
         let facing = normal.dot(camera.back());
         if facing <= 0.0 {
@@ -65,7 +57,7 @@ pub fn view(viewer: &Viewer, dark: bool) -> El {
     let accent = Color::srgb(if dark { 0xff96c7 } else { 0xae2364 });
     let mut shape = Shape::new();
     let mut labels = el().size(SIZE, SIZE).absolute(0.0, 0.0);
-    for (view, name) in FACES {
+    for (view, name) in View::STANDARD {
         let normal = view.direction();
         let facing = normal.dot(camera.back());
         if facing <= 0.0 {

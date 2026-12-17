@@ -235,15 +235,7 @@ pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
 
 fn views_panel(t: &Theme) -> El {
     let mut menu = col().w(156.0).padding(6.0);
-    for (label, view) in [
-        ("Isometric", View::Isometric),
-        ("Front", View::Front),
-        ("Back", View::Back),
-        ("Left", View::Left),
-        ("Right", View::Right),
-        ("Top", View::Top),
-        ("Bottom", View::Bottom),
-    ] {
+    for (index, (view, label)) in View::STANDARD.into_iter().enumerate() {
         menu = menu.child(
             row()
                 .key(label)
@@ -255,11 +247,9 @@ fn views_panel(t: &Theme) -> El {
                 .hover(t.foreground.alpha(0.09))
                 .press(t.foreground.alpha(0.15))
                 .child(caption(label, t.foreground))
-                .on_press(move |s: &mut Viewer, tx: &mut Tx| {
-                    tx.instant();
-                    s.camera.set_view(view);
-                    dismiss(s);
-                }),
+                .child(spacer())
+                .child(caption(format!("⌘{}", index + 1), t.foreground.alpha(0.65)))
+                .on_press(move |s: &mut Viewer, tx: &mut Tx| s.select_view(view, tx)),
         );
     }
     menu

@@ -52,6 +52,7 @@ struct Viewer {
 }
 
 struct Document {
+    bindings: renderer::MeshBindings,
     mesh: std::sync::Arc<Mesh>,
     revision: u64,
 }

@@ -87,10 +87,17 @@ impl Viewer {
                 let mesh = std::sync::Arc::new(mesh);
                 tx.set_title(name);
                 if let Some(doc) = &mut self.document {
+                    // A covered window may not draw again for a while. Release the
+                    // Metal texture holding the previous mesh's vertex pages now.
+                    doc.bindings.take();
                     doc.mesh = mesh;
                     doc.revision += 1;
                 } else {
-                    self.document = Some(Document { mesh, revision: 0 });
+                    self.document = Some(Document {
+                        mesh,
+                        revision: 0,
+                        bindings: Default::default(),
+                    });
                     let path = source.path.clone();
                     macos::note_opened(&path, self);
                     tx.set_represented_file(Some(path));

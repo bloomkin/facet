@@ -2,6 +2,7 @@ mod edges;
 mod metal;
 mod pipelines;
 use pipelines::Pipelines;
+use std::{cell::RefCell, rc::Rc};
 
 use crate::{
     Mode, Viewer,
@@ -18,8 +19,15 @@ const DEPTH: gpu::TextureFormat = gpu::TextureFormat::Depth32Float;
 #[derive(Default)]
 pub struct Renderer {
     scene: Option<Scene>,
-    warming: Option<std::rc::Rc<Pipelines>>,
-    revision: u64,
+    warming: Option<Rc<Pipelines>>,
+}
+
+pub type MeshBindings = Rc<RefCell<Option<gpu::BindGroup>>>;
+
+impl Drop for Scene {
+    fn drop(&mut self) {
+        self.bindings.take();
+    }
 }
 
 impl Compositor<Viewer> for Renderer {
@@ -56,24 +64,33 @@ impl Compositor<Viewer> for Renderer {
         };
         let mesh = &doc.mesh;
         let display = frame.rt.state.display;
-        let changed = self.revision != doc.revision;
-        let upload_mesh = self.scene.is_none() || changed;
+        let upload_mesh = self.scene.is_none() || doc.bindings.borrow().is_none();
         if upload_mesh {
             let texture = metal::vertices(frame.device, &mesh.vertices);
-            match (&mut self.scene, texture.as_ref()) {
-                (Some(scene), Some(view)) if scene.native_vertices.is_none() => {
-                    let layout = scene.pipelines.solid.get_bind_group_layout(0);
-                    scene.bindings = bindings(frame.device, &layout, &scene.uniforms, Some(view));
-                }
-                (Some(scene), None) if scene.native_vertices.is_some() => {
-                    scene.native_vertices =
-                        Some(vertex_buffer(frame, mesh, scene.native_vertices.take()));
+            let scene = match &mut self.scene {
+                Some(scene)
+                    if scene.native_vertices.is_some() == texture.is_none()
+                        && Rc::ptr_eq(&scene.bindings, &doc.bindings) =>
+                {
+                    scene
                 }
                 // Vertex fetch determines the pipeline layout.
-                _ => self.scene = Some(Scene::new(frame, mesh, texture.as_ref())),
+                _ => self
+                    .scene
+                    .insert(Scene::new(frame, texture.is_some(), doc.bindings.clone())),
+            };
+            if texture.is_none() {
+                scene.native_vertices =
+                    Some(vertex_buffer(frame, mesh, scene.native_vertices.take()));
             }
+            let layout = scene.pipelines.solid.get_bind_group_layout(0);
+            scene.bindings.replace(Some(bindings(
+                frame.device,
+                &layout,
+                &scene.uniforms,
+                texture.as_ref(),
+            )));
             self.warming = None;
-            self.revision = doc.revision;
         }
         let scene = self.scene.as_mut().unwrap();
         if scene.targets.size != frame.size {
@@ -162,7 +179,8 @@ impl Compositor<Viewer> for Renderer {
             }),
             ..Default::default()
         });
-        pass.set_bind_group(0, &scene.bindings, &[]);
+        let bindings = scene.bindings.borrow();
+        pass.set_bind_group(0, bindings.as_ref().unwrap(), &[]);
         if display.grid || display.axes {
             pass.set_pipeline(&scene.pipelines.guides);
             if display.grid {
@@ -192,6 +210,7 @@ impl Compositor<Viewer> for Renderer {
             scene.edges.draw(&mut pass, &scene.pipelines.lines);
         }
         drop(pass);
+        drop(bindings);
         frame.prepare_ui();
         frame.ui.draw_over(frame.encoder, frame.target);
     }
@@ -233,11 +252,11 @@ impl Targets {
 }
 
 struct Scene {
-    pipelines: std::rc::Rc<Pipelines>,
+    pipelines: Rc<Pipelines>,
     targets: Targets,
     native_vertices: Option<gpu::Buffer>,
     uniforms: gpu::Buffer,
-    bindings: gpu::BindGroup,
+    bindings: MeshBindings,
     triangles: Option<gpu::Buffer>,
     edges: edges::Outlines,
 }
@@ -302,21 +321,19 @@ fn bindings(
 }
 
 impl Scene {
-    fn new(frame: &Frame<'_, Viewer>, mesh: &Mesh, texture: Option<&gpu::TextureView>) -> Self {
+    fn new(frame: &Frame<'_, Viewer>, texture: bool, bindings: MeshBindings) -> Self {
         let device = frame.device;
-        let native_vertices = texture.is_none().then(|| vertex_buffer(frame, mesh, None));
         let uniforms = device.create_buffer(&gpu::BufferDescriptor {
             label: Some("Camera"),
             size: size_of::<Uniforms>() as u64,
             usage: gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let pipelines = Pipelines::get(device, frame.format, texture.is_some());
-        let layout = pipelines.solid.get_bind_group_layout(0);
+        let pipelines = Pipelines::get(device, frame.format, texture);
         Self {
             targets: Targets::new(frame),
-            native_vertices,
-            bindings: bindings(device, &layout, &uniforms, texture),
+            native_vertices: None,
+            bindings,
             uniforms,
             pipelines,
             triangles: None,

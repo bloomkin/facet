@@ -18,12 +18,14 @@ const DEPTH: gpu::TextureFormat = gpu::TextureFormat::Depth32Float;
 #[derive(Default)]
 pub struct Renderer {
     scene: Option<Scene>,
+    warming: Option<std::rc::Rc<Pipelines>>,
     revision: u64,
 }
 
 impl Compositor<Viewer> for Renderer {
     fn release_gpu(&mut self) {
         self.scene = None;
+        self.warming = None;
     }
 
     fn render(&mut self, frame: &mut Frame<'_, Viewer>) {
@@ -40,7 +42,15 @@ impl Compositor<Viewer> for Renderer {
             frame.request_redraw();
         }
         let Some(doc) = &frame.rt.state.document else {
-            self.release_gpu();
+            self.scene = None;
+            // Keep the shared pipelines warm while a slow import shows its loading view.
+            self.warming = frame
+                .rt
+                .state
+                .source
+                .as_ref()
+                .filter(|source| source.error.is_none())
+                .map(|_| Pipelines::get(frame.device, frame.format, true));
             frame.draw_ui();
             return;
         };
@@ -62,6 +72,7 @@ impl Compositor<Viewer> for Renderer {
                 // Vertex fetch determines the pipeline layout.
                 _ => self.scene = Some(Scene::new(frame, mesh, texture.as_ref())),
             }
+            self.warming = None;
             self.revision = doc.revision;
         }
         let scene = self.scene.as_mut().unwrap();

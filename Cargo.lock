@@ -1296,7 +1296,6 @@ dependencies = [
  "procwatch",
  "rune-brotli",
  "rune-core",
- "rune-deflate",
  "rune-font",
  "rune-image",
  "rune-justify",

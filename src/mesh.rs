@@ -1,4 +1,6 @@
-use glam::DVec3;
+mod picking;
+
+use glam::{DVec3, Vec3};
 use std::{fs::File, io, path::Path};
 
 const DEFAULT_COLOR: [f32; 3] = [0.61, 0.74, 0.87];
@@ -24,10 +26,19 @@ pub enum Units {
     Millimeters,
 }
 
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub point: Vec3,
+    pub normal: Vec3,
+    triangle: usize,
+}
+
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub info: MeshInfo,
     pub min_z: f32,
+    bvh: obvhs::bvh2::Bvh2,
+    face_starts: Vec<usize>,
 }
 
 impl Mesh {
@@ -59,9 +70,14 @@ pub struct MeshBuilder {
     origin: Option<DVec3>,
     min: DVec3,
     max: DVec3,
+    face_starts: Vec<usize>,
 }
 
 impl MeshBuilder {
+    pub fn begin_face(&mut self) {
+        self.face_starts.push(self.vertices.len() / 3);
+    }
+
     pub fn triangle(
         &mut self,
         points: [[f64; 3]; 3],
@@ -109,7 +125,10 @@ impl MeshBuilder {
         for vertex in &mut vertices {
             vertex.position = (offset(vertex) / radius).as_vec3().to_array();
         }
+        let bvh = picking::index(&vertices);
         Ok(Mesh {
+            bvh,
+            face_starts: self.face_starts,
             info: MeshInfo {
                 dimensions: (self.max - self.min).to_array(),
                 triangles: vertices.len() / 3,

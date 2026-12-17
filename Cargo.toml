@@ -9,6 +9,7 @@ bytemuck = { version = "1", features = ["derive"] }
 cadrum = { version = "=0.9.3", default-features = false }
 glam = "0.34"
 notify = "9"
+obvhs = { version = "0.4", features = ["small_bvh2_node"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", default-features = false, features = ["svg", "embedded-sans", "layer-effects", "native-file-dialog", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler"] }
 stl_io = "0.11"
 

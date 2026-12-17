@@ -1,0 +1,163 @@
+use super::{Hit, Mesh, Vertex};
+use glam::{Vec3, Vec3A};
+use obvhs::{
+    BvhBuildParams,
+    aabb::Aabb,
+    bvh2::{Bvh2, builder::build_bvh2},
+    ray::{Ray, RayHit},
+};
+use std::{collections::HashSet, time::Duration};
+
+pub(super) fn index(vertices: &[Vertex]) -> Bvh2 {
+    let boxes: Vec<_> = vertices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|tri| {
+            let mut bounds = Aabb::from_points(&tri.map(|v| Vec3A::from(v.position)));
+            // Pad zero-thickness boxes for axis-aligned rays and hits on shared edges.
+            bounds.min -= Vec3A::splat(1e-6);
+            bounds.max += Vec3A::splat(1e-6);
+            bounds
+        })
+        .collect();
+    let options = BvhBuildParams {
+        max_prims_per_leaf: 8,
+        ..BvhBuildParams::fastest_build()
+    };
+    build_bvh2(&boxes, options, &mut Duration::default())
+}
+
+impl Mesh {
+    pub fn pick(&self, origin: Vec3, direction: Vec3) -> Option<Hit> {
+        let ray = Ray::new_inf(origin.into(), direction.into());
+        let triangles = self.vertices.as_chunks::<3>().0;
+        let mut closest = None;
+        self.bvh.ray_traverse(ray, &mut RayHit::none(), |ray, id| {
+            let triangle = self.bvh.primitive_indices[id] as usize;
+            let tri = &triangles[triangle];
+            // Two-sided Möller–Trumbore. Keep barycentrics for STEP surface normals
+            // and do the narrow phase in f64 so shared edges work at high zoom.
+            let [a, b, c] = tri.map(|v| Vec3::from(v.position).as_dvec3());
+            let (ab, ac) = (b - a, c - a);
+            let d = direction.as_dvec3();
+            let p = d.cross(ac);
+            let det = ab.dot(p);
+            if det == 0.0 {
+                return f32::INFINITY;
+            }
+            let offset = origin.as_dvec3() - a;
+            let q = offset.cross(ab);
+            let u = offset.dot(p) / det;
+            let v = d.dot(q) / det;
+            let t = ac.dot(q) / det;
+            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && (t as f32) < ray.tmax {
+                let [na, nb, nc] = tri.map(|v| Vec3::from(v.normal));
+                let normal = (na * (1.0 - u - v) as f32 + nb * u as f32 + nc * v as f32)
+                    .try_normalize()
+                    .unwrap_or(na);
+                closest = Some(Hit {
+                    triangle,
+                    point: (origin.as_dvec3() + d * t).as_vec3(),
+                    normal: if normal.dot(direction) > 0.0 {
+                        -normal
+                    } else {
+                        normal
+                    },
+                });
+                t as f32
+            } else {
+                f32::INFINITY
+            }
+        });
+        closest
+    }
+
+    pub fn face_points(&self, hit: Hit) -> impl Iterator<Item = Vec3> + '_ {
+        let triangles = if self.face_starts.is_empty() {
+            self.planar_patch(hit)
+        } else {
+            let end = self.face_starts.partition_point(|&i| i <= hit.triangle);
+            let start = self.face_starts[end - 1];
+            let end = self
+                .face_starts
+                .get(end)
+                .copied()
+                .unwrap_or(self.info.triangles);
+            (start..end).collect()
+        };
+        let faces = self.vertices.as_chunks::<3>().0;
+        triangles
+            .into_iter()
+            .flat_map(move |i| faces[i].map(|v| Vec3::from(v.position)))
+    }
+
+    // Only expand the selected patch. Query each shared edge's midpoint in the
+    // existing BVH, avoiding a second whole-model adjacency index.
+    fn planar_patch(&self, hit: Hit) -> Vec<usize> {
+        let triangles = self.vertices.as_chunks::<3>().0;
+        let mut seen = HashSet::from([hit.triangle]);
+        let mut patch = vec![hit.triangle];
+        let mut cursor = 0;
+        while cursor < patch.len() {
+            let tri = &triangles[patch[cursor]];
+            cursor += 1;
+            for k in 0..3 {
+                let a = tri[k].position;
+                let b = tri[(k + 1) % 3].position;
+                let midpoint = (Vec3A::from(a) + Vec3A::from(b)) * 0.5;
+                self.bvh.point_traverse(midpoint, |bvh, node| {
+                    let leaf = &bvh.nodes[node as usize];
+                    for j in leaf.first_index..leaf.first_index + leaf.prim_count {
+                        let i = bvh.primitive_indices[j as usize] as usize;
+                        let other = &triangles[i];
+                        if !seen.contains(&i)
+                            && other.iter().any(|v| v.position == a)
+                            && other.iter().any(|v| v.position == b)
+                            && Vec3::from(other[0].normal).dot(hit.normal).abs() > 0.99999
+                            && other.iter().all(|v| {
+                                (Vec3::from(v.position) - hit.point).dot(hit.normal).abs() < 1e-5
+                            })
+                        {
+                            seen.insert(i);
+                            patch.push(i);
+                        }
+                    }
+                    true
+                });
+            }
+        }
+        patch
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::mesh::{MeshBuilder, Units};
+    use glam::Vec3;
+
+    #[test]
+    fn closest_hit_on_shared_edge_fits_only_the_connected_plane() {
+        let mut builder = MeshBuilder::default();
+        for [a, b, c] in [
+            [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            [[0., 0., 1.], [1., 0., 1.], [0., 1., 1.]],
+            [[1., 1., 1.], [1., 0., 1.], [0., 1., 1.]],
+            [[0., 0., 1.], [0., 1., 1.], [0., 0., 0.]],
+            [[2., 0., 1.], [3., 0., 1.], [2., 1., 1.]],
+        ] {
+            builder.triangle([a, b, c], None, None);
+        }
+        let mesh = builder.finish(Units::Unspecified).unwrap();
+        let top =
+            (Vec3::from(mesh.vertices[4].position) + Vec3::from(mesh.vertices[5].position)) * 0.5;
+        let hit = mesh.pick(top + Vec3::Z, -Vec3::Z).unwrap();
+        assert!(hit.point.abs_diff_eq(top, 1e-6));
+        assert_eq!(hit.normal, Vec3::Z);
+        assert_eq!(mesh.face_points(hit).count(), 6);
+        let back = mesh.pick(top - Vec3::Z, Vec3::Z).unwrap();
+        assert!(back.point.z < 0.);
+        assert_eq!(back.normal, -Vec3::Z);
+        assert!(mesh.pick(Vec3::splat(1.), Vec3::Z).is_none());
+    }
+}

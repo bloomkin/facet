@@ -53,10 +53,33 @@ fn align_at(viewer: &mut Viewer, cursor: Cursor) -> bool {
     let Some(hit) = cursor.hit(viewer) else {
         return false;
     };
-    let mesh = &viewer.document.as_ref().unwrap().mesh;
-    viewer
-        .camera
-        .align(hit.normal, mesh.face_points(hit), cursor.size);
+    let doc = viewer.document.as_ref().unwrap();
+    let mesh = doc.mesh.clone();
+    let revision = doc.revision;
+    viewer.camera.stop();
+    let request = viewer.camera.revision;
+    let handle = viewer.handle.clone();
+    // A flat STL patch can span thousands of triangles. Keep picking immediate,
+    // but walk the connected surface on the model workers.
+    crate::reload::WORKERS.spawn(move || {
+        let fit = crate::Camera::face_fit(hit.normal, mesh.face_points(hit), cursor.size);
+        if let Some(fit) = fit {
+            handle.update_if(move |viewer, tx| {
+                if viewer.camera.revision != request
+                    || !viewer
+                        .document
+                        .as_ref()
+                        .is_some_and(|doc| doc.revision == revision)
+                {
+                    return false;
+                }
+                viewer.camera.align(fit);
+                tx.instant();
+                macos::refresh(viewer);
+                true
+            });
+        }
+    });
     toolbar::dismiss(viewer);
     true
 }

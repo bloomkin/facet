@@ -52,7 +52,7 @@ struct Viewer {
 }
 
 struct Document {
-    mesh: Mesh,
+    mesh: std::sync::Arc<Mesh>,
     revision: u64,
 }
 
@@ -181,7 +181,6 @@ fn viewer_app() -> App<Viewer> {
             }
             if navigation::align(viewer, false) {
                 tx.instant();
-                macos::refresh(viewer);
             }
             true
         })

@@ -110,7 +110,10 @@ impl<T> Transition<T> {
     }
 }
 
+pub struct FaceFit(Pose);
+
 pub struct Camera {
+    pub revision: u64,
     pose: Pose,
     motion: Option<Transition<Pose>>,
     perspective: f32,
@@ -122,6 +125,7 @@ pub struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
+            revision: 0,
             pose: Pose {
                 axes: axes(Vec3::new(1.0, -1.0, 1.0)),
                 pivot: Vec3::ZERO,
@@ -177,10 +181,12 @@ impl Camera {
     }
 
     pub fn stop(&mut self) {
+        self.revision += 1;
         self.motion = None;
     }
 
     pub fn toggle_projection(&mut self) {
+        self.revision += 1;
         self.restore_perspective = false;
         self.orthographic = !self.orthographic;
         self.projection = Some(Transition::new(
@@ -190,6 +196,7 @@ impl Camera {
     }
 
     pub fn fit(&mut self) {
+        self.revision += 1;
         self.motion = Some(Transition::new(
             self.pose,
             Pose {
@@ -206,6 +213,7 @@ impl Camera {
     }
 
     pub fn face(&mut self, direction: Vec3) {
+        self.revision += 1;
         self.motion = Some(Transition::new(
             self.pose,
             Pose {
@@ -215,7 +223,11 @@ impl Camera {
         ));
     }
 
-    pub fn align(&mut self, normal: Vec3, points: impl Iterator<Item = Vec3>, size: Vec2) {
+    pub fn face_fit(
+        normal: Vec3,
+        points: impl Iterator<Item = Vec3>,
+        size: Vec2,
+    ) -> Option<FaceFit> {
         let axes = axes(normal);
         let local = axes.transpose();
         let mut min = Vec3::splat(f32::INFINITY);
@@ -226,19 +238,21 @@ impl Camera {
             max = max.max(p);
         }
         if !min.is_finite() {
-            return;
+            return None;
         }
         let size = size.max(Vec2::ONE);
         let span = ((max - min).truncate() / size).max_element() * size.min_element();
-        let pose = Pose {
+        Some(FaceFit(Pose {
             axes,
             pivot: axes * ((min + max) * 0.5),
             offset: Vec3::ZERO,
-            // A curved STL surface can yield just one tiny triangle. Limit each fit to 3× zoom.
-            scale: (span * 0.5 * 1.1)
-                .max(self.pose.scale / 3.0)
-                .max(Self::MIN_SCALE),
-        };
+            scale: span * 0.5 * 1.1,
+        }))
+    }
+
+    pub fn align(&mut self, FaceFit(mut pose): FaceFit) {
+        // Keep context when a curved STL surface yields a single tiny triangle.
+        pose.scale = pose.scale.max(self.pose.scale / 3.0).max(Self::MIN_SCALE);
         if !self.orthographic {
             self.toggle_projection();
             self.restore_perspective = true;

@@ -130,7 +130,6 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
                 MenuItem::new("Zoom to Face", |viewer, tx| {
                     if crate::navigation::align(viewer, true) {
                         tx.instant();
-                        refresh(viewer);
                     }
                 })
                 .menu("View")

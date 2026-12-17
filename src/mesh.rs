@@ -56,7 +56,9 @@ impl Mesh {
 
     fn read_stl(input: &mut (impl io::Read + io::Seek)) -> io::Result<Self> {
         let mut builder = MeshBuilder::default();
-        for triangle in stl_io::create_stl_reader(input)? {
+        let triangles = stl_io::create_stl_reader(input)?;
+        builder.vertices.reserve_exact(triangles.size_hint().0 * 3);
+        for triangle in triangles {
             // STL facet normals can be zero or stale. Rebuild them from winding.
             builder.triangle(triangle?.vertices.map(|v| v.0.map(f64::from)), None, None);
         }

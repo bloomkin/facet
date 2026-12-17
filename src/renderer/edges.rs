@@ -1,6 +1,6 @@
 use crate::mesh::Vertex;
+use foldhash::{HashMap, HashMapExt};
 use glam::Vec3;
-use std::collections::HashMap;
 
 struct Edge {
     indices: [u32; 2],

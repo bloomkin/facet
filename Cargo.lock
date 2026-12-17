@@ -438,12 +438,14 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "cadrum",
+ "foldhash",
  "glam",
  "notify",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "obvhs",
+ "rayon",
  "rune",
  "stl_io",
 ]

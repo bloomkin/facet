@@ -47,8 +47,11 @@ if (( ${#deltas[@]} > 1 )); then
     exit 1
 fi
 if (( ${#deltas[@]} == 1 )); then
-    check_dir="$(mktemp -d "$appcast_dir/delta-check.XXXXXX")"
+    check_dir="$(mktemp -d "${TMPDIR:-/tmp}/facet-delta.XXXXXX")"
     mount="$check_dir/previous"
+    # Before attach succeeds only remove empty directories. Never recurse
+    # into the mounted image if detaching it fails.
+    trap 'rmdir "$mount" "$check_dir"' EXIT
     mkdir "$mount"
     hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$previous_dmg"
     trap 'hdiutil detach "$mount" >/dev/null && rm -rf "$check_dir"' EXIT

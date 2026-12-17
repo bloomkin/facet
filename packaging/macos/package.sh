@@ -41,6 +41,10 @@ if [[ ! -f "$archive" ]]; then
     mv "$archive.partial" "$archive"
 fi
 printf '%s  %s\n' "$sparkle_sha256" "$archive" | shasum -a 256 --check
+# Keep the verified archive, but never mix files from different extractions.
+sparkle_dir="$sparkle_dir/extracted"
+rm -rf "$sparkle_dir"
+mkdir "$sparkle_dir"
 tar -xf "$archive" -C "$sparkle_dir"
 
 MACOSX_DEPLOYMENT_TARGET=12.0 CARGO_TARGET_DIR="$PWD/target" cargo build --locked --profile "$profile"

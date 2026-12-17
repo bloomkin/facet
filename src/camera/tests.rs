@@ -1,0 +1,82 @@
+use super::*;
+use std::time::Duration;
+
+fn screen(camera: &Camera, size: Vec2, world: Vec3) -> Vec2 {
+    let point = camera
+        .view_projection(size.x / size.y)
+        .project_point3(world);
+    (Vec2::new(point.x, -point.y) + Vec2::ONE) * size * 0.5
+}
+
+#[test]
+fn ray_zoom_and_orbit_agree_even_during_projection_changes() {
+    for size in [Vec2::new(900., 500.), Vec2::new(480., 720.)] {
+        let pointer = size * Vec2::new(0.65, 0.3);
+        for elapsed in [0, 100, 300] {
+            let mut camera = Camera::default();
+            camera.toggle_projection();
+            camera.advance(
+                camera.projection.as_ref().unwrap().start + Duration::from_millis(elapsed),
+            );
+            let (origin, ray) = camera.ray(pointer, size);
+            let pivot = origin + ray * 3.4;
+            let fallback = camera.target_plane(pointer, size);
+            for point in [pivot, fallback] {
+                assert!(screen(&camera, size, point).abs_diff_eq(pointer, 0.001));
+            }
+            camera.zoom_at(2.5, pivot);
+            camera.orbit_at(0.2, -0.3, pivot);
+            assert!(screen(&camera, size, pivot).abs_diff_eq(pointer, 0.001));
+            camera.finish_animation();
+            assert!(screen(&camera, size, pivot).abs_diff_eq(pointer, 0.001));
+        }
+    }
+}
+
+#[test]
+fn face_fit_preserves_manual_projection_and_free_orbit_restores_perspective() {
+    let size = Vec2::new(900., 500.);
+    for manual in [false, true] {
+        let mut camera = Camera::default();
+        if manual {
+            camera.toggle_projection();
+        }
+        let center = Vec3::new(0.1, 0.3, 0.4);
+        let half = Vec3::new(0.6, 0.1, 0.);
+        camera.align(Vec3::Z, [center - half, center + half].into_iter(), size);
+        camera.finish_animation();
+        assert_eq!(camera.back(), Vec3::Z);
+        assert!(camera.orthographic);
+        let edge = screen(&camera, size, center + half);
+        assert!((edge.x - size.x * (0.5 + 0.5 / 1.1)).abs() < 0.001);
+        assert!(screen(&camera, size, center).abs_diff_eq(size * 0.5, 0.001));
+        camera.pan(0.1, 0.2);
+        camera.zoom_at(1.5, center);
+        assert!(camera.orthographic);
+        camera.orbit(0.1, -0.1);
+        camera.finish_animation();
+        assert_eq!(camera.orthographic, manual);
+    }
+}
+
+#[test]
+fn interrupt_then_snap_to_opposite_pole_without_losing_fit_or_orientation() {
+    let mut camera = Camera::default();
+    camera.set_view(View::Top);
+    camera.finish_animation();
+    camera.set_view(View::Bottom);
+    let start = camera.motion.as_ref().unwrap().start;
+    assert!(camera.advance(start + Duration::from_millis(125)));
+    assert!(camera.back().abs_diff_eq(-Vec3::Y, 1e-5));
+    camera.pan(0.1, 0.2);
+    assert!(!camera.advance(start + Duration::from_secs(1)));
+    assert!(camera.back().abs_diff_eq(-Vec3::Y, 1e-5));
+    camera.set_view(View::Bottom);
+    assert!(!camera.advance(Instant::now() + Duration::from_secs(1)));
+    camera.fit();
+    camera.finish_animation();
+    assert_eq!(camera.back(), -Vec3::Z);
+    assert_eq!(camera.right(), Vec3::X);
+    assert_eq!(camera.target(), Vec3::ZERO);
+    assert!(camera.view_projection(1.).is_finite());
+}

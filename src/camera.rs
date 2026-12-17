@@ -1,5 +1,8 @@
-use glam::{Mat4, Vec3, camera::rh};
-use std::f32::consts::{FRAC_PI_2, TAU};
+use glam::{Mat3, Mat4, Vec2, Vec3, camera::rh};
+use std::{
+    f32::consts::{FRAC_PI_2, TAU},
+    time::Instant,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -34,25 +37,103 @@ impl View {
     }
 }
 
-pub struct Camera {
-    target: Vec3,
-    back: Vec3,
-    right: Vec3,
+#[derive(Clone, Copy)]
+struct Pose {
+    axes: Mat3,
+    pivot: Vec3,
+    // XY is the pivot's projection on the target plane, in camera units.
+    // Z is its signed distance from that plane. Orbit changes only the axes.
+    offset: Vec3,
     scale: f32,
+}
+
+fn axes(direction: Vec3) -> Mat3 {
+    let back = direction.normalize();
+    let right = Vec3::Z.cross(back).try_normalize().unwrap_or(Vec3::X);
+    Mat3::from_cols(right, back.cross(right), back)
+}
+
+fn pitch(axes: Mat3) -> f32 {
+    let back = axes.z_axis;
+    back.z.atan2(back.truncate().length())
+}
+
+fn rotate(right: Vec3, yaw: f32, elevation: f32) -> Mat3 {
+    let right = (Mat3::from_rotation_z(yaw) * right).normalize();
+    let (sin, cos) = elevation.clamp(-FRAC_PI_2, FRAC_PI_2).sin_cos();
+    let back = right.cross(Vec3::Z) * cos.max(0.0) + Vec3::Z * sin;
+    Mat3::from_cols(right, back.cross(right), back)
+}
+
+impl Pose {
+    fn interpolate(self, to: Self, t: f32) -> Self {
+        // Follow the shorter azimuth arc and stay upright, including at the poles.
+        let a = self.axes.x_axis;
+        let b = to.axes.x_axis;
+        let yaw = a.cross(b).z.atan2(a.dot(b));
+        let elevation = pitch(self.axes) * (1.0 - t) + pitch(to.axes) * t;
+        let scale = self.scale * (to.scale / self.scale).powf(t);
+        // Pan in screen space. A tiny face near the cursor should approach
+        // the center as we zoom in, never travel offscreen first.
+        let travel = if to.scale < self.scale {
+            1.0 - (1.0 - t) * scale / self.scale
+        } else {
+            t * scale / to.scale
+        };
+        Self {
+            axes: rotate(a, yaw * t, elevation),
+            pivot: self.pivot.lerp(to.pivot, travel),
+            offset: self.offset.lerp(to.offset, travel),
+            scale,
+        }
+    }
+}
+
+struct Transition<T> {
+    start: Instant,
+    from: T,
+    to: T,
+}
+
+impl<T> Transition<T> {
+    fn new(from: T, to: T) -> Self {
+        Self {
+            start: Instant::now(),
+            from,
+            to,
+        }
+    }
+
+    fn progress(&self, now: Instant) -> f32 {
+        let t = (now.saturating_duration_since(self.start).as_secs_f32() / 0.25).min(1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+pub struct Camera {
+    pose: Pose,
+    motion: Option<Transition<Pose>>,
+    perspective: f32,
+    projection: Option<Transition<f32>>,
     pub orthographic: bool,
+    restore_perspective: bool,
 }
 
 impl Default for Camera {
     fn default() -> Self {
-        let mut camera = Self {
-            target: Vec3::ZERO,
-            back: -Vec3::Y,
-            right: Vec3::X,
-            scale: Self::FIT,
+        Self {
+            pose: Pose {
+                axes: axes(Vec3::new(1.0, -1.0, 1.0)),
+                pivot: Vec3::ZERO,
+                offset: Vec3::ZERO,
+                scale: Self::FIT,
+            },
+            motion: None,
+            perspective: 1.0,
+            projection: None,
             orthographic: false,
-        };
-        camera.face(Vec3::new(1.0, -1.0, 1.0));
-        camera
+            restore_perspective: false,
+        }
     }
 }
 
@@ -60,10 +141,64 @@ impl Camera {
     // Half the visible span at the target along the shorter viewport axis.
     const FIT: f32 = 1.2;
     const DISTANCE: f32 = 4.0;
+    const MIN_SCALE: f32 = 0.0001;
+
+    pub fn animating(&self) -> bool {
+        self.motion.is_some() || self.projection.is_some()
+    }
+
+    pub fn advance(&mut self, now: Instant) -> bool {
+        if let Some(motion) = &self.motion {
+            let t = motion.progress(now);
+            if t >= 1.0 {
+                self.pose = motion.to;
+                self.motion = None;
+            } else {
+                self.pose = motion.from.interpolate(motion.to, t);
+            }
+        }
+        if let Some(change) = &self.projection {
+            let t = change.progress(now);
+            self.perspective = change.from * (1.0 - t) + change.to * t;
+            if t >= 1.0 {
+                self.projection = None;
+            }
+        }
+        self.animating()
+    }
+
+    pub fn finish_animation(&mut self) {
+        if let Some(motion) = self.motion.take() {
+            self.pose = motion.to;
+        }
+        if let Some(change) = self.projection.take() {
+            self.perspective = change.to;
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.motion = None;
+    }
+
+    pub fn toggle_projection(&mut self) {
+        self.restore_perspective = false;
+        self.orthographic = !self.orthographic;
+        self.projection = Some(Transition::new(
+            self.perspective,
+            if self.orthographic { 0.0 } else { 1.0 },
+        ));
+    }
 
     pub fn fit(&mut self) {
-        self.target = Vec3::ZERO;
-        self.scale = Self::FIT;
+        self.motion = Some(Transition::new(
+            self.pose,
+            Pose {
+                axes: self.pose.axes,
+                pivot: Vec3::ZERO,
+                offset: Vec3::ZERO,
+                scale: Self::FIT,
+            },
+        ));
     }
 
     pub fn set_view(&mut self, view: View) {
@@ -71,91 +206,133 @@ impl Camera {
     }
 
     pub fn face(&mut self, direction: Vec3) {
-        self.back = direction.normalize();
-        // Keep X pointing right for both pole views, where Z cannot define up.
-        self.right = Vec3::Z.cross(self.back).try_normalize().unwrap_or(Vec3::X);
+        self.motion = Some(Transition::new(
+            self.pose,
+            Pose {
+                axes: axes(direction),
+                ..self.pose
+            },
+        ));
+    }
+
+    pub fn align(&mut self, normal: Vec3, points: impl Iterator<Item = Vec3>, size: Vec2) {
+        let axes = axes(normal);
+        let local = axes.transpose();
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        for point in points {
+            let p = local * point;
+            min = min.min(p);
+            max = max.max(p);
+        }
+        if !min.is_finite() {
+            return;
+        }
+        let size = size.max(Vec2::ONE);
+        let span = ((max - min).truncate() / size).max_element() * size.min_element();
+        let pose = Pose {
+            axes,
+            pivot: axes * ((min + max) * 0.5),
+            offset: Vec3::ZERO,
+            scale: (span * 0.5 * 1.1).max(Self::MIN_SCALE),
+        };
+        if !self.orthographic {
+            self.toggle_projection();
+            self.restore_perspective = true;
+        }
+        self.motion = Some(Transition::new(self.pose, pose));
+    }
+
+    pub fn perspective(&self) -> f32 {
+        self.perspective
     }
 
     pub fn back(&self) -> Vec3 {
-        self.back
+        self.pose.axes.z_axis
     }
 
     pub fn right(&self) -> Vec3 {
-        self.right
+        self.pose.axes.x_axis
     }
 
     pub fn up(&self) -> Vec3 {
-        self.back.cross(self.right)
+        self.pose.axes.y_axis
+    }
+
+    // Both projection matrices have w = 1 at the target, so the intermediate
+    // projections have this same linear depth factor for picking and anchoring.
+    fn depth_factor(&self, z: f32) -> f32 {
+        1.0 - self.perspective * z / Self::DISTANCE
+    }
+
+    pub fn target(&self) -> Vec3 {
+        let offset = self.pose.offset;
+        let xy = offset.truncate() * self.depth_factor(offset.z);
+        self.pose.pivot - self.pose.axes * xy.extend(offset.z)
     }
 
     pub fn eye(&self) -> Vec3 {
-        self.target + self.back * Self::DISTANCE
+        self.target() + self.back() * Self::DISTANCE
     }
 
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
-        let h = self.scale / aspect.min(1.0);
-        let projection = if self.orthographic {
-            let w = h * aspect;
-            rh::proj::directx::orthographic(-w, w, -h, h, 0.01, 100.0)
-        } else {
-            let fov = 2.0 * (h / Self::DISTANCE).atan();
-            rh::proj::directx::perspective(fov, aspect, 0.01, 100.0)
-        };
-        projection * rh::view::look_to_mat4(self.eye(), -self.back, self.up())
+        let h = self.pose.scale / aspect.min(1.0);
+        let w = h * aspect;
+        let ortho = rh::proj::directx::orthographic(-w, w, -h, h, 0.01, 100.0);
+        let fov = 2.0 * (h / Self::DISTANCE).atan();
+        let perspective = rh::proj::directx::perspective(fov, aspect, 0.01, 100.0);
+        let projection =
+            ortho * (1.0 - self.perspective) + perspective * (self.perspective / Self::DISTANCE);
+        projection * rh::view::look_to_mat4(self.eye(), -self.back(), self.up())
+    }
+
+    pub fn target_plane(&self, pointer: Vec2, size: Vec2) -> Vec3 {
+        let offset = (2.0 * pointer - size) * (self.pose.scale / size.min_element().max(1.0));
+        self.target() + self.right() * offset.x - self.up() * offset.y
+    }
+
+    pub fn ray(&self, pointer: Vec2, size: Vec2) -> (Vec3, Vec3) {
+        let point = self.target_plane(pointer, size);
+        let origin = self.eye() + (point - self.target()) * (1.0 - self.perspective);
+        (origin, (point - origin).normalize())
+    }
+
+    fn anchor(&mut self, pivot: Vec3) {
+        self.stop();
+        if self.pose.pivot != pivot {
+            let offset = self.pose.axes.transpose() * (pivot - self.target());
+            self.pose.offset = (offset.truncate() / self.depth_factor(offset.z)).extend(offset.z);
+            self.pose.pivot = pivot;
+        }
+    }
+
+    pub fn orbit_at(&mut self, dx: f32, dy: f32, pivot: Vec3) {
+        self.anchor(pivot);
+        self.orbit(dx, dy);
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
-        let yaw = self.right.y.atan2(self.right.x) - dx * TAU;
-        let pitch = self.back.z.atan2(self.back.truncate().length());
-        let (sy, cy) = yaw.sin_cos();
-        let (sp, cp) = (pitch + dy * TAU).clamp(-FRAC_PI_2, FRAC_PI_2).sin_cos();
-        self.right = Vec3::new(cy, sy, 0.0);
-        self.back = self.right.cross(Vec3::Z) * cp.max(0.0) + Vec3::Z * sp;
+        self.stop();
+        if self.restore_perspective {
+            self.toggle_projection();
+        }
+        self.pose.axes = rotate(self.right(), -dx * TAU, pitch(self.pose.axes) + dy * TAU);
     }
 
     pub fn pan(&mut self, dx: f32, dy: f32) {
-        self.target += (self.up() * dy - self.right * dx) * (2.0 * self.scale);
+        self.stop();
+        self.pose.offset += Vec3::new(dx, -dy, 0.0) * (2.0 * self.pose.scale);
     }
 
-    pub fn zoom(&mut self, factor: f32) {
-        self.scale = (self.scale / factor).clamp(0.005, 20.0);
+    pub fn zoom_at(&mut self, factor: f32, pivot: Vec3) {
+        self.anchor(pivot);
+        let scale = (self.pose.scale / factor).clamp(Self::MIN_SCALE, 20.0);
+        let ratio = scale / self.pose.scale;
+        self.pose.offset.x *= ratio;
+        self.pose.offset.y *= ratio;
+        self.pose.scale = scale;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pole_views_keep_pan_and_fit_stable_in_both_projections() {
-        for view in [View::Top, View::Bottom] {
-            for orthographic in [false, true] {
-                let mut camera = Camera {
-                    orthographic,
-                    ..Camera::default()
-                };
-                camera.set_view(view);
-                camera.zoom(2.0);
-                camera.pan(0.1, 0.2);
-                let center = camera.view_projection(2.0).project_point3(Vec3::ZERO);
-                assert!(
-                    center
-                        .truncate()
-                        .abs_diff_eq(glam::Vec2::new(0.1, -0.4), 1e-5)
-                );
-
-                camera.fit();
-                let matrix = camera.view_projection(2.0);
-                assert_eq!(camera.back(), view.direction());
-                assert_eq!(
-                    matrix.project_point3(Vec3::ZERO).truncate(),
-                    glam::Vec2::ZERO
-                );
-                let near = matrix.project_point3(Vec3::X + camera.back());
-                let far = matrix.project_point3(Vec3::X - camera.back());
-                assert!(near.z < far.z);
-                assert_eq!(near.x == far.x, orthographic);
-            }
-        }
-    }
-}
+mod tests;

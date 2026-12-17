@@ -5,6 +5,7 @@ mod mesh;
 mod navigation;
 mod reload;
 mod renderer;
+mod solidworks;
 mod step;
 mod toolbar;
 

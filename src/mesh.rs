@@ -85,10 +85,11 @@ impl Mesh {
             Some("step" | "stp") => {
                 crate::step::read(File::open(path)?, vertex_capacity, cancelled)
             }
+            Some("sldprt" | "sldasm") => crate::solidworks::read(path, vertex_capacity, cancelled),
             Some("stl") => stl::read(&mut File::open(path)?, cancelled),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Expected an STL, STEP or STP file",
+                "Expected an STL, STEP, STP, SLDPRT or SLDASM file",
             )),
         }
     }

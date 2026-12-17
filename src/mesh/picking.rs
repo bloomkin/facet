@@ -70,7 +70,7 @@ impl Mesh {
         self.bvh.ray_traverse(ray, &mut RayHit::none(), |ray, id| {
             let triangle = self.bvh.primitive_indices[id] as usize;
             let tri = triangle_indices(&self.indices, triangle).map(|i| self.vertices[i as usize]);
-            // Two-sided Möller–Trumbore. Keep barycentrics for STEP surface normals
+            // Two-sided Möller–Trumbore. Keep barycentrics for surface normals
             // and do the narrow phase in f64 so shared edges work at high zoom.
             let [a, b, c] = tri.map(|v| Vec3::from(v.position).as_dvec3());
             let (ab, ac) = (b - a, c - a);
@@ -130,14 +130,14 @@ impl Mesh {
     // Only expand the selected patch. Query each shared edge's midpoint in the
     // existing BVH, avoiding a second whole-model adjacency index.
     fn planar_patch(&self, hit: Hit) -> Vec<usize> {
-        let triangles = self.vertices.as_chunks::<3>().0;
-        let mut seen = vec![0_u8; triangles.len()];
+        let triangle = |i| triangle_indices(&self.indices, i).map(|id| &self.vertices[id as usize]);
+        let mut seen = vec![0_u8; self.info.triangles];
         seen[hit.triangle] = 0b111;
         let mut patch = vec![hit.triangle];
         let mut cursor = 0;
         while cursor < patch.len() {
             let current = patch[cursor];
-            let tri = &triangles[current];
+            let tri = triangle(current);
             cursor += 1;
             for k in 0..3 {
                 if seen[current] & (1 << k) == 0 {
@@ -150,7 +150,7 @@ impl Mesh {
                     let leaf = &bvh.nodes[node as usize];
                     for j in leaf.first_index..leaf.first_index + leaf.prim_count {
                         let i = bvh.primitive_indices[j as usize] as usize;
-                        let other = &triangles[i];
+                        let other = triangle(i);
                         if seen[i] == 0
                             && let Some(edge) = (0..3).find(|&j| {
                                 let p = other[j].position;

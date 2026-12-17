@@ -217,7 +217,7 @@ fn pipeline(
             buffers: &[Some(gpu::VertexBufferLayout {
                 array_stride: size_of::<Vertex>() as u64,
                 step_mode: gpu::VertexStepMode::Vertex,
-                attributes: &gpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+                attributes: &gpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
             })],
         },
         primitive: Default::default(),

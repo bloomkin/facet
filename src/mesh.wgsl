@@ -10,11 +10,16 @@ struct Surface {
     @builtin(position) clip: vec4f,
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
+    @location(2) color: vec3f,
 }
 
 @vertex
-fn vertex_main(@location(0) position: vec3f, @location(1) normal: vec3f) -> Surface {
-    return Surface(camera.view_projection * vec4f(position, 1.0), position, normal);
+fn vertex_main(
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) color: vec3f,
+) -> Surface {
+    return Surface(camera.view_projection * vec4f(position, 1.0), position, normal, color);
 }
 
 @fragment
@@ -26,7 +31,7 @@ fn fragment_main(surface: Surface) -> @location(0) vec4f {
     let diffuse = 0.16 + 0.6 * max(dot(n, key), 0.0) + 0.22 * dot(n, view);
     let gloss = 0.18 * pow(max(dot(n, normalize(key + view)), 0.0), 24.0);
     let rim = 0.16 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.0);
-    let color = vec3f(0.61, 0.74, 0.87) * diffuse + vec3f(gloss + rim);
+    let color = surface.color * diffuse + vec3f(gloss + rim);
     if camera.srgb != 0u {
         return vec4f(color, 1.0);
     }

@@ -1,11 +1,14 @@
 use glam::DVec3;
 use std::{fs::File, io, path::Path};
 
+const DEFAULT_COLOR: [f32; 3] = [0.61, 0.74, 0.87];
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
+    pub color: [f32; 3],
 }
 
 pub struct Mesh {
@@ -34,6 +37,7 @@ impl Mesh {
                 vertices.push(Vertex {
                     position: point.as_vec3().to_array(),
                     normal: normal.as_vec3().to_array(),
+                    color: DEFAULT_COLOR,
                 });
             }
         }

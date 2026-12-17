@@ -9,8 +9,18 @@ const DEFAULT_COLOR: [f32; 3] = [0.61, 0.74, 0.87];
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub color: [f32; 3],
+    // Metal expands these normalized attributes to floats during vertex fetch.
+    normal: [i16; 4],
+    pub color: [u16; 4],
+}
+
+impl Vertex {
+    pub fn normal(self) -> Vec3 {
+        glam::I16Vec4::from(self.normal)
+            .as_vec4()
+            .truncate()
+            .normalize()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -93,6 +103,8 @@ impl MeshBuilder {
         };
         // Shift far-away CAD coordinates before narrowing to the GPU's f32 format.
         let origin = *self.origin.get_or_insert(a);
+        let color = Vec3::from(color.unwrap_or(DEFAULT_COLOR)).extend(1.);
+        let color = (color * u16::MAX as f32).round().as_u16vec4().to_array();
         for (i, point) in points.into_iter().enumerate() {
             let local = point - origin;
             self.min = self.min.min(local);
@@ -102,8 +114,11 @@ impl MeshBuilder {
                 .unwrap_or(face);
             self.vertices.push(Vertex {
                 position: local.as_vec3().to_array(),
-                normal: normal.as_vec3().to_array(),
-                color: color.unwrap_or(DEFAULT_COLOR),
+                normal: (normal.as_vec3().extend(0.) * i16::MAX as f32)
+                    .round()
+                    .as_i16vec4()
+                    .to_array(),
+                color,
             });
         }
     }
@@ -170,6 +185,6 @@ endsolid part",
         assert_eq!(mesh.info.triangles, 1);
         assert_eq!(mesh.info.dimensions, [4.0, 3.0, 0.0]);
         assert_eq!(mesh.vertices[0].position, [-0.8, -0.6, 0.0]);
-        assert_eq!(mesh.vertices[0].normal, [0.0, 0.0, 1.0]);
+        assert_eq!(mesh.vertices[0].normal(), Vec3::Z);
     }
 }

@@ -82,7 +82,7 @@ impl Mesh {
             let v = d.dot(q) / det;
             let t = ac.dot(q) / det;
             if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && (t as f32) < ray.tmax {
-                let [na, nb, nc] = tri.map(|v| Vec3::from(v.normal));
+                let [na, nb, nc] = tri.map(Vertex::normal);
                 let normal = (na * (1.0 - u - v) as f32 + nb * u as f32 + nc * v as f32)
                     .try_normalize()
                     .unwrap_or(na);
@@ -144,7 +144,7 @@ impl Mesh {
                         if !seen.contains(&i)
                             && other.iter().any(|v| v.position == a)
                             && other.iter().any(|v| v.position == b)
-                            && Vec3::from(other[0].normal).dot(hit.normal).abs() > 0.99999
+                            && other[0].normal().dot(hit.normal).abs() > 0.99999
                             && other.iter().all(|v| {
                                 (Vec3::from(v.position) - hit.point).dot(hit.normal).abs() < 1e-5
                             })
@@ -174,7 +174,7 @@ mod tests {
             builder.triangle([[x, 0., 0.], [x + 0.5, 0., 0.], [x, 1., 0.]], None, None);
         }
         let mesh = builder.finish(Units::Unspecified).unwrap();
-        for (i, tri) in mesh.vertices.chunks_exact(3).enumerate() {
+        for (i, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
             let center = tri.iter().map(|v| Vec3::from(v.position)).sum::<Vec3>() / 3.;
             let hit = mesh.pick(center + Vec3::Z, -Vec3::Z).unwrap();
             assert_eq!(hit.triangle, i);

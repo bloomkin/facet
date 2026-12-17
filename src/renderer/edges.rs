@@ -1,6 +1,5 @@
 use crate::mesh::Vertex;
 use foldhash::{HashMap, HashMapExt};
-use glam::Vec3;
 
 struct Edge {
     indices: [u32; 2],
@@ -31,8 +30,7 @@ pub fn indices(vertices: &[Vertex]) -> (Vec<u32>, u32) {
                     edge.feature = edge.indices.iter().zip(indices).any(|(&a, b)| {
                         let a = &vertices[a as usize];
                         let b = &vertices[b as usize];
-                        a.color != b.color
-                            || Vec3::from(a.normal).dot(Vec3::from(b.normal)) < crease
+                        a.color != b.color || a.normal().dot(b.normal()) < crease
                     });
                 })
                 .or_insert(Edge {
@@ -63,6 +61,7 @@ pub fn indices(vertices: &[Vertex]) -> (Vec<u32>, u32) {
 mod tests {
     use super::*;
     use crate::mesh::{MeshBuilder, Units};
+    use glam::Vec3;
 
     #[test]
     fn outlines_keep_boundaries_and_folds_but_skip_the_quad_diagonal() {

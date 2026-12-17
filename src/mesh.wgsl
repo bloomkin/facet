@@ -34,10 +34,10 @@ struct Surface {
 @vertex
 fn vertex_main(
     @location(0) position: vec3f,
-    @location(1) normal: vec3f,
-    @location(2) color: vec3f,
+    @location(1) normal: vec4f,
+    @location(2) color: vec4f,
 ) -> Surface {
-    return Surface(camera.view_projection * vec4f(position, 1.0), position, normal, color);
+    return Surface(camera.view_projection * vec4f(position, 1.0), position, normal.xyz, color.xyz);
 }
 
 @fragment

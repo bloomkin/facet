@@ -17,7 +17,10 @@ fn places_and_colors_step_assembly_parts() {
 
     // The fitted assembly spans four units along X, with a two-unit gap.
     let radius = 4.5_f32.sqrt();
-    for (color, expected) in [([1., 0., 0.], [-2., -1.]), ([0., 0., 1.], [1., 2.])] {
+    for (color, expected) in [
+        ([65535, 0, 0, 65535], [-2., -1.]),
+        ([0, 0, 65535, 65535], [1., 2.]),
+    ] {
         let mut min = f32::INFINITY;
         let mut max = f32::NEG_INFINITY;
         for v in mesh.vertices.iter().filter(|v| v.color == color) {

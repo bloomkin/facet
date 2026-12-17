@@ -126,19 +126,22 @@ fn turntable_crosses_both_poles_without_rolling() {
 }
 
 #[test]
-fn twist_rotates_about_screen_center_and_fit_keeps_the_roll() {
+fn twist_rotates_about_cursor_and_fit_keeps_the_roll() {
     let mut camera = Camera::default();
     camera.set_view(View::Front);
     camera.finish_animation();
     camera.pan(0.1, -0.2);
-    let center = camera.target();
     let size = Vec2::new(800., 600.);
-    let point = center + Vec3::X;
-    let before = screen(&camera, size, point);
-    camera.roll(PI / 2.);
+    let pivot = Vec3::new(0.3, -0.5, 0.2);
+    let cursor = screen(&camera, size, pivot);
+    let point = pivot + Vec3::X;
+    let radius = screen(&camera, size, point).x - cursor.x;
+    for _ in 0..8 {
+        camera.roll_at(PI / 16., pivot);
+        assert!(screen(&camera, size, pivot).abs_diff_eq(cursor, 0.001));
+    }
     let after = screen(&camera, size, point);
-    assert!(after.abs_diff_eq(Vec2::new(400., 300. - (before.x - 400.)), 0.001));
-    assert!(camera.target().abs_diff_eq(center, 1e-6));
+    assert!(after.abs_diff_eq(cursor - Vec2::Y * radius, 0.001));
     camera.fit();
     camera.finish_animation();
     assert!(camera.up().abs_diff_eq(Vec3::X, 1e-5));
@@ -156,7 +159,7 @@ fn twist_rotates_about_screen_center_and_fit_keeps_the_roll() {
 #[test]
 fn reset_restores_the_initial_camera_during_a_view_transition() {
     let mut camera = Camera::default();
-    camera.roll(1.);
+    camera.roll_at(1., Vec3::ZERO);
     camera.pan(0.3, -0.2);
     camera.zoom_at(3., Vec3::X);
     camera.toggle_projection();

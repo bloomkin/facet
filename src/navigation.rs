@@ -28,7 +28,7 @@ impl Cursor {
 #[derive(Default)]
 pub struct State {
     inside: bool,
-    pivots: [Option<Vec3>; 3],
+    pivots: [Option<Vec3>; 4],
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +36,7 @@ enum Gesture {
     Drag,
     Wheel,
     Pinch,
+    Twist,
 }
 
 pub fn align(viewer: &mut Viewer, menu: bool) -> bool {
@@ -87,6 +88,7 @@ fn align_at(viewer: &mut Viewer, cursor: Cursor) -> bool {
 enum Motion {
     Pan(Vec2),
     Orbit(Vec2),
+    Roll(f32),
     Zoom(f32),
 }
 
@@ -96,7 +98,7 @@ impl Motion {
             viewer.camera.stop();
             viewer.navigation.pivots[gesture as usize] = match self {
                 Self::Pan(_) => None,
-                Self::Orbit(_) => Some(cursor.pivot(viewer, false)),
+                Self::Orbit(_) | Self::Roll(_) => Some(cursor.pivot(viewer, false)),
                 Self::Zoom(_) => Some(cursor.pivot(viewer, true)),
             };
         }
@@ -114,6 +116,10 @@ impl Motion {
                 if viewer.camera.orbit_at(delta.x, delta.y, pivot) {
                     macos::refresh(viewer);
                 }
+            }
+            Self::Roll(angle) if angle != 0. => {
+                let pivot = anchor.unwrap_or_else(|| cursor.pivot(viewer, false));
+                viewer.camera.roll_at(angle, pivot);
             }
             Self::Zoom(factor) if factor != 1.0 => {
                 let pivot = anchor.unwrap_or_else(|| cursor.pivot(viewer, true));
@@ -187,14 +193,18 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
             true
         })
         .on_rotate(move |viewer: &mut Viewer, event, tx| {
-            if event.cancelled || cube::contains(Vec2::new(event.x, event.y), window) {
+            let point = Vec2::new(event.x, event.y);
+            if event.cancelled || cube::contains(point, window) {
+                viewer.navigation.pivots[Gesture::Twist as usize] = None;
                 return false;
             }
-            if event.degrees != 0. {
-                viewer.camera.roll(event.degrees.to_radians());
-                toolbar::dismiss(viewer);
-                tx.instant();
-            }
+            tx.instant();
+            Motion::Roll(event.degrees.to_radians()).apply(
+                viewer,
+                Cursor { point, size },
+                event.phase,
+                Gesture::Twist,
+            );
             true
         })
         .on_magnify(move |viewer: &mut Viewer, event, tx| {

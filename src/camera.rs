@@ -378,11 +378,9 @@ impl Camera {
         restored
     }
 
-    pub fn roll(&mut self, radians: f32) {
+    pub fn roll_at(&mut self, radians: f32, pivot: Vec3) {
         self.stop();
-        // Keep the viewport center fixed even after panning or orbiting off-center.
-        self.pose.pivot = self.target();
-        self.pose.offset = Vec3::ZERO;
+        self.anchor(pivot);
         let angle = self.pose.roll + radians;
         self.pose.roll = angle.sin().atan2(angle.cos());
     }

@@ -228,11 +228,11 @@ fn window(source: Option<Reload>) -> WindowSpec<Viewer> {
 }
 
 fn main() -> io::Result<ExitCode> {
-    // Bound concurrent OpenCascade scratch space across all windows. The 400-part
-    // assembly benchmark plateaued at 12 workers on a 20-core M1 Ultra.
+    // With packing overlapped, ten workers matched the previous 400-part
+    // assembly import time while retaining less OpenCascade scratch memory.
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     rayon::ThreadPoolBuilder::new()
-        .num_threads(workers.min(12))
+        .num_threads(workers.min(10))
         .build_global()
         .expect("Initialize model import workers");
 

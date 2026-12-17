@@ -21,4 +21,7 @@ After installing, choose **Facet → Check for Updates…** to check for a new v
 - **STL and STEP support** for binary and ASCII STL files, STEP solids and assemblies, including part positions and face colors.
 - **Separate windows** for each model. Press **⌘O** to open files or drop them onto a window or the Dock icon.
 - **Mouse and trackpad controls** to inspect a model. Drag to orbit, Shift-drag or scroll with two fingers to pan, and pinch or use the mouse wheel to zoom. Press **F** to fit the model.
+- **Standard views** from the orientation cube or Views menu. Click a face or corner to snap to it, or drag the cube to rotate. Press **P** to switch between perspective and orthographic projection.
+- **Display controls** for solid (**1**), solid with edges (**2**), and wireframe (**3**). Toggle the grid with **G** and axes with **A**, or use the palette to change model and background colors.
+- **Model information** shows dimensions and triangle count when you press **I**. STEP dimensions are in millimeters. STL files have no built-in unit.
 - **Live reload** keeps your camera in place when you save a file. If a save fails to load, the last valid model stays visible.

@@ -17,39 +17,74 @@ pub struct Mesh {
 
 impl Mesh {
     pub fn load(path: &Path) -> io::Result<Self> {
-        Self::read(&mut File::open(path)?)
+        let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
+        match extension.to_str() {
+            Some("step" | "stp") => crate::step::load(path),
+            Some("stl") => Self::read_stl(&mut File::open(path)?),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Expected an STL, STEP or STP file",
+            )),
+        }
     }
 
-    fn read(input: &mut (impl io::Read + io::Seek)) -> io::Result<Self> {
-        let mut vertices = Vec::new();
-        let mut min = DVec3::splat(f64::INFINITY);
-        let mut max = DVec3::splat(f64::NEG_INFINITY);
+    fn read_stl(input: &mut (impl io::Read + io::Seek)) -> io::Result<Self> {
+        let mut builder = MeshBuilder::default();
         for triangle in stl_io::create_stl_reader(input)? {
-            // STL facet normals can be zero or stale. Use winding and skip collapsed faces.
-            let points = triangle?.vertices.map(|v| DVec3::from(v.0.map(f64::from)));
-            let [a, b, c] = points;
-            let Some(normal) = (b - a).cross(c - a).try_normalize() else {
-                continue;
-            };
-            for point in points {
-                min = min.min(point);
-                max = max.max(point);
-                vertices.push(Vertex {
-                    position: point.as_vec3().to_array(),
-                    normal: normal.as_vec3().to_array(),
-                    color: DEFAULT_COLOR,
-                });
-            }
+            // STL facet normals can be zero or stale. Rebuild them from winding.
+            builder.triangle(triangle?.vertices.map(|v| v.0.map(f64::from)), None, None);
         }
+        builder.finish()
+    }
+}
+
+#[derive(Default)]
+pub struct MeshBuilder {
+    vertices: Vec<Vertex>,
+    origin: Option<DVec3>,
+    min: DVec3,
+    max: DVec3,
+}
+
+impl MeshBuilder {
+    pub fn triangle(
+        &mut self,
+        points: [[f64; 3]; 3],
+        normals: Option<[[f64; 3]; 3]>,
+        color: Option<[f32; 3]>,
+    ) {
+        let points = points.map(DVec3::from_array);
+        let [a, b, c] = points;
+        let Some(face) = (b - a).cross(c - a).try_normalize() else {
+            return;
+        };
+        // Shift far-away CAD coordinates before narrowing to the GPU's f32 format.
+        let origin = *self.origin.get_or_insert(a);
+        for (i, point) in points.into_iter().enumerate() {
+            let local = point - origin;
+            self.min = self.min.min(local);
+            self.max = self.max.max(local);
+            let normal = normals
+                .and_then(|n| DVec3::from_array(n[i]).try_normalize())
+                .unwrap_or(face);
+            self.vertices.push(Vertex {
+                position: local.as_vec3().to_array(),
+                normal: normal.as_vec3().to_array(),
+                color: color.unwrap_or(DEFAULT_COLOR),
+            });
+        }
+    }
+
+    pub fn finish(self) -> io::Result<Mesh> {
+        let mut vertices = self.vertices;
         if vertices.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "No usable STL triangles",
+                "No usable triangles",
             ));
         }
 
-        // Fit the actual vertices to a unit sphere, even for models far from the origin.
-        let center = (max + min) * 0.5;
+        let center = (self.max + self.min) * 0.5;
         let offset = |v: &Vertex| DVec3::from(v.position.map(f64::from)) - center;
         let radius = vertices
             .iter()
@@ -59,7 +94,7 @@ impl Mesh {
         for vertex in &mut vertices {
             vertex.position = (offset(vertex) / radius).as_vec3().to_array();
         }
-        Ok(Self { vertices })
+        Ok(Mesh { vertices })
     }
 }
 
@@ -87,7 +122,7 @@ endloop
 endfacet
 endsolid part",
         );
-        let mesh = Mesh::read(&mut input).unwrap();
+        let mesh = Mesh::read_stl(&mut input).unwrap();
         assert_eq!(mesh.vertices.len(), 3);
         assert_eq!(mesh.vertices[0].position, [-0.8, -0.6, 0.0]);
         assert_eq!(mesh.vertices[0].normal, [0.0, 0.0, 1.0]);

@@ -26,7 +26,8 @@ fn vertex_main(
 fn fragment_main(surface: Surface) -> @location(0) vec4f {
     let view = normalize(camera.eye - surface.position);
     // Keep open shells and reversed facets visible from either side.
-    let n = select(-surface.normal, surface.normal, dot(surface.normal, view) >= 0.0);
+    let normal = normalize(surface.normal);
+    let n = select(-normal, normal, dot(normal, view) >= 0.0);
     let key = normalize(vec3f(-0.45, -0.6, 1.0));
     let diffuse = 0.16 + 0.6 * max(dot(n, key), 0.0) + 0.22 * dot(n, view);
     let gloss = 0.18 * pow(max(dot(n, normalize(key + view)), 0.0), 24.0);

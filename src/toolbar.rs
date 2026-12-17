@@ -40,6 +40,17 @@ pub enum Action {
 }
 
 impl Action {
+    pub fn selected(self, viewer: &Viewer) -> bool {
+        match self {
+            Self::Fit => false,
+            Self::Projection => viewer.camera.orthographic,
+            Self::Mode(mode) => viewer.display.mode == mode,
+            Self::Grid => viewer.display.grid,
+            Self::Axes => viewer.display.axes,
+            Self::Panel(panel) => viewer.toolbar.panel == Some(panel),
+        }
+    }
+
     pub fn apply(self, viewer: &mut Viewer) {
         let open = viewer.toolbar.panel.take();
         match self {
@@ -78,21 +89,21 @@ pub fn key(viewer: &mut Viewer, key: &str) -> bool {
     true
 }
 
-struct Theme {
+pub struct Theme {
     surface: Color,
-    foreground: Color,
-    accent: Color,
-    button_padding: f32,
+    pub foreground: Color,
+    pub accent: Color,
+    pub dark: bool,
 }
 
 impl Theme {
-    fn new(dark: bool, width: f32) -> Self {
+    pub fn new(dark: bool) -> Self {
         let color = |light, night| Color::srgb(if dark { night } else { light });
         Self {
             surface: color(0xfaf9fc, 0x28262e),
             foreground: color(0x2b2532, 0xf4f1f7),
             accent: color(0xae2364, 0xff96c7),
-            button_padding: if width < 420.0 { 4.0 } else { 8.0 },
+            dark,
         }
     }
 
@@ -120,7 +131,7 @@ impl Theme {
         row()
             .key(glyph.name)
             .h(34.0)
-            .px(self.button_padding)
+            .px(8.)
             .center()
             .gap(5.0)
             .radius(9.0)
@@ -153,41 +164,32 @@ fn caption(label: impl Into<String>, color: Color) -> El {
         .color(color)
 }
 
-pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
+pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
     let (width, height) = cx.window_size();
-    let t = Theme::new(cx.system_dark(), width);
-    let d = &viewer.display;
     let panel = viewer.toolbar.panel;
-    let ortho = viewer.camera.orthographic;
     let divider = || el().size(1.0, 19.0).mx(4.0).fill(t.foreground.alpha(0.16));
-    let mut fit = t.button(&icons::FIT, "Fit model (F)", false, Action::Fit);
-    let mut views = t.button(
+    let button =
+        |glyph, label, action: Action| t.button(glyph, label, action.selected(viewer), action);
+    let mut fit = button(&icons::FIT, "Fit model (F)", Action::Fit);
+    let mut views = button(
         &icons::VIEWS,
         "Standard views (V)",
-        panel == Some(Panel::Views),
         Action::Panel(Panel::Views),
     );
-    let mut projection = t.button(
-        if ortho {
-            &icons::ORTHO
-        } else {
-            &icons::PERSPECTIVE
-        },
-        if ortho {
-            "Switch to perspective (P)"
-        } else {
-            "Switch to orthographic (P)"
-        },
-        false,
-        Action::Projection,
-    );
+    let (glyph, help, title) = if viewer.camera.orthographic {
+        (&icons::ORTHO, "Switch to perspective (P)", "Orthographic")
+    } else {
+        (
+            &icons::PERSPECTIVE,
+            "Switch to orthographic (P)",
+            "Perspective",
+        )
+    };
+    let mut projection = t.button(glyph, help, false, Action::Projection);
     if width >= 580.0 {
         fit = fit.child(caption("Fit", t.foreground));
         views = views.child(caption("Views", t.foreground));
-        projection = projection.w(124.0).child(caption(
-            if ortho { "Orthographic" } else { "Perspective" },
-            t.foreground,
-        ));
+        projection = projection.w(124.0).child(caption(title, t.foreground));
     }
     let mut bar = row()
         .key("toolbar")
@@ -203,24 +205,21 @@ pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
         (&icons::EDGES, "Solid with edges (2)", Mode::Edges),
         (&icons::WIRE, "Wireframe (3)", Mode::Wireframe),
     ] {
-        bar = bar.child(t.button(glyph, label, d.mode == mode, Action::Mode(mode)));
+        bar = bar.child(button(glyph, label, Action::Mode(mode)));
     }
-    bar = bar
-        .child(divider())
-        .child(t.button(&icons::GRID, "Grid (G)", d.grid, Action::Grid))
-        .child(t.button(&icons::AXES, "Axes (A)", d.axes, Action::Axes))
-        .child(t.button(
-            &icons::PALETTE,
-            "Colors (C)",
-            panel == Some(Panel::Colors),
-            Action::Panel(Panel::Colors),
-        ))
-        .child(t.button(
+    bar = bar.child(divider());
+    for (glyph, label, action) in [
+        (&icons::GRID, "Grid (G)", Action::Grid),
+        (&icons::AXES, "Axes (A)", Action::Axes),
+        (&icons::PALETTE, "Colors (C)", Action::Panel(Panel::Colors)),
+        (
             &icons::INFO,
             "Model information (I)",
-            panel == Some(Panel::Info),
             Action::Panel(Panel::Info),
-        ));
+        ),
+    ] {
+        bar = bar.child(button(glyph, label, action));
+    }
     let mut overlay = row()
         .absolute(0.0, height - BOTTOM_INSET)
         .w_full()
@@ -229,11 +228,11 @@ pub fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
         .child(t.panel(bar));
     if let Some(panel) = panel {
         let (anchor, content) = match panel {
-            Panel::Views => (&icons::VIEWS, views_panel(&t)),
-            Panel::Colors => (&icons::PALETTE, colors(&t, viewer)),
+            Panel::Views => (&icons::VIEWS, views_panel(t)),
+            Panel::Colors => (&icons::PALETTE, colors(t, viewer)),
             Panel::Info => (
                 &icons::INFO,
-                information(&t, viewer.document.as_ref().unwrap().mesh.info),
+                information(t, viewer.document.as_ref().unwrap().mesh.info),
             ),
         };
         overlay = overlay.child(

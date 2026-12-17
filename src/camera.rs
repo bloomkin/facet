@@ -145,6 +145,7 @@ impl Camera {
     // Half the visible span at the target along the shorter viewport axis.
     const FIT: f32 = 1.2;
     const DISTANCE: f32 = 4.0;
+    const NEAR: f32 = 0.01;
     const MIN_SCALE: f32 = 0.0001;
 
     pub fn animating(&self) -> bool {
@@ -295,9 +296,9 @@ impl Camera {
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let h = self.pose.scale / aspect.min(1.0);
         let w = h * aspect;
-        let ortho = rh::proj::directx::orthographic(-w, w, -h, h, 0.01, 100.0);
+        let ortho = rh::proj::directx::orthographic(-w, w, -h, h, Self::NEAR, 100.0);
         let fov = 2.0 * (h / Self::DISTANCE).atan();
-        let perspective = rh::proj::directx::perspective(fov, aspect, 0.01, 100.0);
+        let perspective = rh::proj::directx::perspective(fov, aspect, Self::NEAR, 100.0);
         let projection =
             ortho * (1.0 - self.perspective) + perspective * (self.perspective / Self::DISTANCE);
         projection * rh::view::look_to_mat4(self.eye(), -self.back(), self.up())
@@ -311,29 +312,38 @@ impl Camera {
     pub fn ray(&self, pointer: Vec2, size: Vec2) -> (Vec3, Vec3) {
         let point = self.target_plane(pointer, size);
         let origin = self.eye() + (point - self.target()) * (1.0 - self.perspective);
-        (origin, (point - origin).normalize())
+        // Begin at the clipping plane, including for off-axis perspective rays.
+        let ray = point - origin;
+        let near = origin + ray * (Self::NEAR / Self::DISTANCE);
+        (near, ray.normalize())
     }
 
     fn anchor(&mut self, pivot: Vec3) {
-        self.stop();
         if self.pose.pivot != pivot {
             let offset = self.pose.axes.transpose() * (pivot - self.target());
-            self.pose.offset = (offset.truncate() / self.depth_factor(offset.z)).extend(offset.z);
+            let depth = self.depth_factor(offset.z);
+            if depth < Self::NEAR / Self::DISTANCE {
+                return;
+            }
+            self.pose.offset = (offset.truncate() / depth).extend(offset.z);
             self.pose.pivot = pivot;
         }
     }
 
-    pub fn orbit_at(&mut self, dx: f32, dy: f32, pivot: Vec3) {
+    pub fn orbit_at(&mut self, dx: f32, dy: f32, pivot: Vec3) -> bool {
         self.anchor(pivot);
-        self.orbit(dx, dy);
+        self.orbit(dx, dy)
     }
 
-    pub fn orbit(&mut self, dx: f32, dy: f32) {
+    // Return whether free orbit restored the previous projection.
+    pub fn orbit(&mut self, dx: f32, dy: f32) -> bool {
         self.stop();
-        if self.restore_perspective {
+        let restored = self.restore_perspective;
+        if restored {
             self.toggle_projection();
         }
         self.pose.axes = rotate(self.right(), -dx * TAU, pitch(self.pose.axes) + dy * TAU);
+        restored
     }
 
     pub fn pan(&mut self, dx: f32, dy: f32) {
@@ -342,6 +352,7 @@ impl Camera {
     }
 
     pub fn zoom_at(&mut self, factor: f32, pivot: Vec3) {
+        self.stop();
         self.anchor(pivot);
         let scale = (self.pose.scale / factor).clamp(Self::MIN_SCALE, 20.0);
         let ratio = scale / self.pose.scale;

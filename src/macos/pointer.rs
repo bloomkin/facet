@@ -52,8 +52,7 @@ pub fn find(history: bool, mut accept: impl FnMut(Vec2, Vec2) -> bool) -> bool {
         point.min_element() >= 0. && point.cmplt(size).all() && accept(point, size)
     };
     if history {
-        let points = PATH.with_borrow(Clone::clone);
-        points.into_iter().rev().any(visit)
+        PATH.with_borrow(|points| points.iter().rev().copied().any(visit))
     } else {
         let p = window.mouseLocationOutsideOfEventStream();
         visit(Vec2::new(p.x as f32, p.y as f32))

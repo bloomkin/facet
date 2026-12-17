@@ -10,6 +10,9 @@ fn screen(camera: &Camera, size: Vec2, world: Vec3) -> Vec2 {
 
 #[test]
 fn ray_zoom_and_orbit_agree_even_during_projection_changes() {
+    let mut camera = Camera::default();
+    camera.orbit_at(0.1, 0.1, camera.eye());
+    assert!(camera.view_projection(1.).is_finite());
     for size in [Vec2::new(900., 500.), Vec2::new(480., 720.)] {
         let pointer = size * Vec2::new(0.65, 0.3);
         for elapsed in [0, 100, 300] {
@@ -19,6 +22,8 @@ fn ray_zoom_and_orbit_agree_even_during_projection_changes() {
                 camera.projection.as_ref().unwrap().start + Duration::from_millis(elapsed),
             );
             let (origin, ray) = camera.ray(pointer, size);
+            let depth = (camera.eye() - origin).dot(camera.back());
+            assert!((depth - Camera::NEAR).abs() < 1e-5);
             let pivot = origin + ray * 3.4;
             let fallback = camera.target_plane(pointer, size);
             for point in [pivot, fallback] {

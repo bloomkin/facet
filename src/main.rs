@@ -67,25 +67,22 @@ impl Viewer {
 }
 
 fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
+    let theme = toolbar::Theme::new(cx.system_dark());
     let root = el().w_full().h_full().on_drop_files(open_files);
     if viewer.document.is_none() {
         return match &viewer.source {
-            Some(source) => root.child(loading(source, cx.system_dark())),
+            Some(source) => root.child(loading(source, &theme)),
             None => root,
         };
     }
-    root.child(navigation::viewport(cx).child(cube::view(viewer, cx.system_dark())))
-        .child(toolbar::view(viewer, cx))
+    root.child(navigation::viewport(cx).child(cube::view(viewer, &theme)))
+        .child(toolbar::view(viewer, cx, &theme))
 }
 
-fn loading(source: &Reload, dark: bool) -> El {
+fn loading(source: &Reload, theme: &toolbar::Theme) -> El {
     use rune::{Color, TextStyle, col, text};
-    let (background, foreground) = if dark {
-        (0x22252b, 0xf4f1f7)
-    } else {
-        (0xecf0f4, 0x2b2532)
-    };
-    let fg = Color::srgb(foreground);
+    let background = if theme.dark { 0x22252b } else { 0xecf0f4 };
+    let fg = theme.foreground;
     let content = col()
         .w_full()
         .h_full()
@@ -177,7 +174,10 @@ fn viewer_app() -> App<Viewer> {
     });
     App::new(spec)
         .on_key_capture(|viewer, event, tx| {
-            if event.mods != rune::Mods::NONE || !matches!(&event.key, Key::Text(s) if s == " ") {
+            if viewer.document.is_none()
+                || event.mods != rune::Mods::NONE
+                || !matches!(&event.key, Key::Text(s) if s == " ")
+            {
                 return false;
             }
             if navigation::align(viewer, false) {

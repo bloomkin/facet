@@ -59,10 +59,10 @@ fn hit(camera: &Camera, pointer: Vec2) -> Option<Vec3> {
     result
 }
 
-pub fn view(viewer: &Viewer, dark: bool) -> El {
+pub fn view(viewer: &Viewer, theme: &crate::toolbar::Theme) -> El {
     let camera = &viewer.camera;
-    let ink = Color::srgb(if dark { 0xf4f1f7 } else { 0x2b2532 });
-    let accent = Color::srgb(if dark { 0xff96c7 } else { 0xae2364 });
+    let ink = theme.foreground;
+    let accent = theme.accent;
     let mut shape = Shape::new();
     let mut labels = el().size(SIZE, SIZE).absolute(0.0, 0.0);
     for (view, name) in View::STANDARD {
@@ -73,7 +73,7 @@ pub fn view(viewer: &Viewer, dark: bool) -> El {
         }
         let points = corners(normal).map(|p| project(camera, p).to_array());
         let hover = viewer.cube_hover == Some(normal);
-        let mut fill = Color::srgb(match (dark, normal.abs()) {
+        let mut fill = Color::srgb(match (theme.dark, normal.abs()) {
             (true, Vec3::Z) => 0x544e60,
             (true, Vec3::X) => 0x322e3b,
             (true, _) => 0x423d4d,
@@ -153,11 +153,10 @@ pub fn view(viewer: &Viewer, dark: bool) -> El {
             }
             drag.data = 1.0;
             let [x, y] = drag.data_xy();
-            let was_ortho = viewer.camera.orthographic;
-            viewer
+            if viewer
                 .camera
-                .orbit((drag.dx - x) / (SIZE * 2.0), (drag.dy - y) / (SIZE * 2.0));
-            if was_ortho != viewer.camera.orthographic {
+                .orbit((drag.dx - x) / (SIZE * 2.0), (drag.dy - y) / (SIZE * 2.0))
+            {
                 crate::macos::refresh(viewer);
             }
             drag.set_data_xy([drag.dx, drag.dy]);

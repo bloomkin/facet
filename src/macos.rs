@@ -46,7 +46,7 @@ pub fn configure(mut app: App<Viewer>, viewer: &Viewer) -> App<Viewer> {
                 LAUNCHER.with(|item| item.replace(cli::menu_item()));
                 refresh_recent(viewer);
             } else {
-                viewer.navigation.clear_pointer();
+                viewer.navigation = Default::default();
             }
         })
 }
@@ -119,11 +119,7 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
         .keys_first();
         items.push(match action {
             Action::Fit => item,
-            Action::Projection => item.checked(viewer.camera.orthographic),
-            Action::Mode(mode) => item.checked(viewer.display.mode == mode),
-            Action::Grid => item.checked(viewer.display.grid),
-            Action::Axes => item.checked(viewer.display.axes),
-            Action::Panel(panel) => item.checked(viewer.toolbar.panel == Some(panel)),
+            _ => item.checked(action.selected(viewer)),
         });
         if matches!(action, Action::Fit) {
             items.push(

@@ -28,15 +28,14 @@ impl Cursor {
 #[derive(Default)]
 pub struct State {
     inside: bool,
-    drag_pivot: Option<Vec3>,
-    scroll_pivot: Option<Vec3>,
-    pinch_pivot: Option<Vec3>,
+    pivots: [Option<Vec3>; 3],
 }
 
-impl State {
-    pub fn clear_pointer(&mut self) {
-        self.inside = false;
-    }
+#[derive(Clone, Copy)]
+enum Gesture {
+    Drag,
+    Wheel,
+    Pinch,
 }
 
 pub fn align(viewer: &mut Viewer, menu: bool) -> bool {
@@ -92,22 +91,17 @@ enum Motion {
 }
 
 impl Motion {
-    fn apply(
-        self,
-        viewer: &mut Viewer,
-        cursor: Cursor,
-        phase: GesturePhase,
-        pivot: &mut Option<Vec3>,
-    ) {
+    fn apply(self, viewer: &mut Viewer, cursor: Cursor, phase: GesturePhase, gesture: Gesture) {
         if phase == GesturePhase::Began {
             viewer.camera.stop();
-            *pivot = match self {
+            viewer.navigation.pivots[gesture as usize] = match self {
                 Self::Pan(_) => None,
                 Self::Orbit(_) => Some(cursor.pivot(viewer, false)),
                 Self::Zoom(_) => Some(cursor.pivot(viewer, true)),
             };
         }
         // Unphased wheel notches each use the current cursor position.
+        let pivot = &mut viewer.navigation.pivots[gesture as usize];
         let anchor = if phase == GesturePhase::Ended {
             pivot.take()
         } else {
@@ -117,9 +111,7 @@ impl Motion {
             Self::Pan(delta) if delta != Vec2::ZERO => viewer.camera.pan(delta.x, delta.y),
             Self::Orbit(delta) if delta != Vec2::ZERO => {
                 let pivot = anchor.unwrap_or_else(|| cursor.pivot(viewer, false));
-                let was_ortho = viewer.camera.orthographic;
-                viewer.camera.orbit_at(delta.x, delta.y, pivot);
-                if viewer.camera.orthographic != was_ortho {
+                if viewer.camera.orbit_at(delta.x, delta.y, pivot) {
                     macos::refresh(viewer);
                 }
             }
@@ -146,11 +138,9 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
         })
         .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
         .on_drag(move |viewer: &mut Viewer, drag, tx| {
-            if drag.cancelled() {
-                return;
-            }
             let point = Vec2::new(drag.start_x, drag.start_y);
-            if cube::contains(point, window) {
+            if drag.cancelled() || cube::contains(point, window) {
+                viewer.navigation.pivots[Gesture::Drag as usize] = None;
                 return;
             }
             tx.instant();
@@ -175,14 +165,12 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
                 Phase::Move => GesturePhase::Moved,
                 Phase::Up => GesturePhase::Ended,
             };
-            let mut pivot = viewer.navigation.drag_pivot;
-            motion.apply(viewer, Cursor { point, size }, phase, &mut pivot);
-            viewer.navigation.drag_pivot = pivot;
+            motion.apply(viewer, Cursor { point, size }, phase, Gesture::Drag);
         })
         .on_wheel(move |viewer: &mut Viewer, event, tx| {
             let point = Vec2::new(event.x, event.y);
             if event.cancelled || cube::contains(point, window) {
-                viewer.navigation.scroll_pivot = None;
+                viewer.navigation.pivots[Gesture::Wheel as usize] = None;
                 return false;
             }
             tx.instant();
@@ -195,26 +183,18 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
             } else {
                 Motion::Orbit(delta)
             };
-            let mut pivot = viewer.navigation.scroll_pivot;
-            motion.apply(viewer, Cursor { point, size }, event.phase, &mut pivot);
-            viewer.navigation.scroll_pivot = pivot;
+            motion.apply(viewer, Cursor { point, size }, event.phase, Gesture::Wheel);
             true
         })
         .on_magnify(move |viewer: &mut Viewer, event, tx| {
             let point = Vec2::new(event.x, event.y);
             if event.cancelled || cube::contains(point, window) {
-                viewer.navigation.pinch_pivot = None;
+                viewer.navigation.pivots[Gesture::Pinch as usize] = None;
                 return false;
             }
             tx.instant();
-            let mut pivot = viewer.navigation.pinch_pivot;
-            Motion::Zoom(1.0 + event.delta).apply(
-                viewer,
-                Cursor { point, size },
-                event.phase,
-                &mut pivot,
-            );
-            viewer.navigation.pinch_pivot = pivot;
+            let factor = (1.0 + event.delta).max(f32::EPSILON);
+            Motion::Zoom(factor).apply(viewer, Cursor { point, size }, event.phase, Gesture::Pinch);
             true
         })
 }

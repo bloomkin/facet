@@ -3,6 +3,7 @@ use crate::{
     mesh::{Indices, Mesh, Vertex, triangle_indices},
 };
 use memmap2::MmapMut;
+use rayon::prelude::*;
 use rune::{AppHandle, Frame, wgpu};
 use std::{
     hash::BuildHasher,
@@ -101,53 +102,73 @@ fn endpoints(vertices: &[Vertex], pair: [u32; 2]) -> [u32; 2] {
 fn outlines(
     vertices: &[Vertex],
     indices: &[u32],
-    cancelled: impl Fn() -> bool,
+    cancelled: impl Fn() -> bool + Sync,
 ) -> io::Result<Indices> {
     let n = if indices.is_empty() {
         vertices.len()
     } else {
         indices.len()
     };
-    // At most three distinct sides per triangle. Store just the first side's
-    // one-based ID in each slot. Scratch pages are unmapped after the job.
-    let mut storage = MmapMut::map_anon(n / 3 * 4 * size_of::<u32>())?;
-    let slots: &mut [u32] = bytemuck::cast_slice_mut(&mut storage);
-    let mut marks = MmapMut::map_anon(n)?;
+    // Sort compact (position hash, side ID) pairs in anonymous scratch pages.
+    // Including the ID keeps file order within each group even with parallel sorting.
+    let mut storage = MmapMut::map_anon(n * size_of::<[u32; 2]>())?;
+    let sides: &mut [[u32; 2]] = bytemuck::cast_slice_mut(&mut storage);
     let hash = foldhash::fast::FixedState::default();
     let point = |i: u32| vertices[i as usize].position;
+    let pair = |id: u32| endpoints(vertices, edge(indices, id as usize));
+    sides.par_iter_mut().enumerate().for_each(|(id, side)| {
+        let bits = pair(id as u32).map(|i| point(i).map(|c| if c == 0. { 0 } else { c.to_bits() }));
+        *side = [hash.hash_one(bits) as u32, id as u32];
+    });
+    if cancelled() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    sides.par_sort_unstable();
     let crease = 30_f32.to_radians().cos();
-    for id in 0..n {
-        if id % 4096 == 0 && cancelled() {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        let pair = endpoints(vertices, edge(indices, id));
-        let positions = pair.map(point);
-        let bits = positions.map(|v| v.map(|c| if c == 0. { 0 } else { c.to_bits() }));
-        let mut slot = hash.hash_one(bits) as usize % slots.len();
-        loop {
-            let first = slots[slot];
-            if first == 0 {
-                slots[slot] = (id + 1) as u32;
-                marks[id] = 1;
-                break;
+    const SKIP: u32 = u32::MAX;
+    sides
+        .par_chunk_by_mut(|a, b| a[0] == b[0])
+        .try_for_each(|group| {
+            if cancelled() {
+                return Err(io::ErrorKind::Interrupted.into());
             }
-            let other = first as usize - 1;
-            let stored = endpoints(vertices, edge(indices, other));
-            if stored.map(point) == positions {
-                let sharp = pair.into_iter().zip(stored).any(|(a, b)| {
-                    if a == b {
-                        return false;
-                    }
-                    let (a, b) = (vertices[a as usize], vertices[b as usize]);
-                    a.color != b.color || a.normal().dot(b.normal()) < crease
-                });
-                // A third incident face must not erase a previously detected seam.
-                if marks[other] != 2 {
-                    marks[other] = if sharp { 2 } else { 0 };
+            // Hash collisions stay independent. Keep one side for each boundary,
+            // crease or paint seam, including edges with more than two faces.
+            for i in 0..group.len() {
+                if group[i][1] == SKIP {
+                    continue;
                 }
-                break;
+                let first = pair(group[i][1]);
+                let mut boundary = true;
+                let mut sharp = false;
+                for other in &mut group[i + 1..] {
+                    if other[1] == SKIP {
+                        continue;
+                    }
+                    let second = pair(other[1]);
+                    if first.map(point) != second.map(point) {
+                        continue;
+                    }
+                    boundary = false;
+                    other[1] = SKIP;
+                    sharp |= first.into_iter().zip(second).any(|(a, b)| {
+                        if a == b {
+                            return false;
+                        }
+                        let (a, b) = (vertices[a as usize], vertices[b as usize]);
+                        a.color != b.color || a.normal().dot(b.normal()) < crease
+                    });
+                }
+                if !boundary && !sharp {
+                    group[i][1] = SKIP;
+                }
             }
-            slot = (slot + 1) % slots.len();
+            Ok::<(), io::Error>(())
+        })?;
+    let mut marks = MmapMut::map_anon(n)?;
+    for &[_, id] in sides.iter() {
+        if id != SKIP {
+            marks[id as usize] = 1;
         }
     }
     drop(storage);

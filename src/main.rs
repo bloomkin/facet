@@ -2,6 +2,7 @@ mod camera;
 mod mesh;
 mod reload;
 mod renderer;
+mod step;
 
 use camera::Camera;
 use mesh::Mesh;
@@ -52,7 +53,7 @@ fn view(_: &Viewer, cx: &mut Cx<Viewer>) -> El {
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let (Some(path), None) = (args.next(), args.next()) else {
-        eprintln!("Usage: facet model.stl");
+        eprintln!("Usage: facet <model.stl|model.step|model.stp>");
         return ExitCode::from(2);
     };
     let path = PathBuf::from(path);

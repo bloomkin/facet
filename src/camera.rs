@@ -1,54 +1,153 @@
 use glam::{Mat4, Vec3, camera::rh};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub struct Camera {
-    target: Vec3,
-    yaw: f32,
-    pitch: f32,
-    scale: f32,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Front,
+    Back,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Isometric,
 }
 
-impl Default for Camera {
-    fn default() -> Self {
-        Self {
-            target: Vec3::ZERO,
-            yaw: 35_f32.to_radians(),
-            pitch: 25_f32.to_radians(),
-            scale: 1.2,
+impl View {
+    pub fn direction(self) -> Vec3 {
+        match self {
+            Self::Front => -Vec3::Y,
+            Self::Back => Vec3::Y,
+            Self::Left => -Vec3::X,
+            Self::Right => Vec3::X,
+            Self::Top => Vec3::Z,
+            Self::Bottom => -Vec3::Z,
+            Self::Isometric => Vec3::new(1.0, -1.0, 1.0),
         }
     }
 }
 
+pub struct Camera {
+    target: Vec3,
+    back: Vec3,
+    right: Vec3,
+    scale: f32,
+    pub orthographic: bool,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        let mut camera = Self {
+            target: Vec3::ZERO,
+            back: -Vec3::Y,
+            right: Vec3::X,
+            scale: Self::FIT,
+            orthographic: false,
+        };
+        camera.set_view(View::Isometric);
+        camera
+    }
+}
+
 impl Camera {
-    // Scale is half the visible span at the target along the shorter viewport axis.
+    // Half the visible span at the target along the shorter viewport axis.
+    const FIT: f32 = 1.2;
     const DISTANCE: f32 = 4.0;
 
+    pub fn fit(&mut self) {
+        self.target = Vec3::ZERO;
+        self.scale = Self::FIT;
+    }
+
+    pub fn set_view(&mut self, view: View) {
+        self.face(view.direction());
+    }
+
+    pub fn face(&mut self, direction: Vec3) {
+        self.back = direction.normalize();
+        // Keep X pointing right for both pole views, where Z cannot define up.
+        self.right = Vec3::Z.cross(self.back).try_normalize().unwrap_or(Vec3::X);
+    }
+
+    pub fn back(&self) -> Vec3 {
+        self.back
+    }
+
+    pub fn right(&self) -> Vec3 {
+        self.right
+    }
+
+    pub fn up(&self) -> Vec3 {
+        self.back.cross(self.right)
+    }
+
     pub fn eye(&self) -> Vec3 {
-        let (sy, cy) = self.yaw.sin_cos();
-        let (sp, cp) = self.pitch.sin_cos();
-        self.target + Vec3::new(sy * cp, -cy * cp, sp) * Self::DISTANCE
+        self.target + self.back * Self::DISTANCE
     }
 
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
-        let fov = 2.0 * (self.scale / (Self::DISTANCE * aspect.min(1.0))).atan();
-        let view = rh::view::look_at_mat4(self.eye(), self.target, Vec3::Z);
-        rh::proj::directx::perspective(fov, aspect, 0.01, 100.0) * view
+        let h = self.scale / aspect.min(1.0);
+        let projection = if self.orthographic {
+            let w = h * aspect;
+            rh::proj::directx::orthographic(-w, w, -h, h, 0.01, 100.0)
+        } else {
+            let fov = 2.0 * (h / Self::DISTANCE).atan();
+            rh::proj::directx::perspective(fov, aspect, 0.01, 100.0)
+        };
+        projection * rh::view::look_to_mat4(self.eye(), -self.back, self.up())
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
-        const LIMIT: f32 = FRAC_PI_2 - 0.001;
-        self.yaw = (self.yaw - dx * TAU).rem_euclid(TAU);
-        self.pitch = (self.pitch + dy * TAU).clamp(-LIMIT, LIMIT);
+        let yaw = self.right.y.atan2(self.right.x) - dx * TAU;
+        let pitch = self.back.z.atan2(self.back.truncate().length());
+        let (sy, cy) = yaw.sin_cos();
+        let (sp, cp) = (pitch + dy * TAU).clamp(-FRAC_PI_2, FRAC_PI_2).sin_cos();
+        self.right = Vec3::new(cy, sy, 0.0);
+        self.back = self.right.cross(Vec3::Z) * cp.max(0.0) + Vec3::Z * sp;
     }
 
     pub fn pan(&mut self, dx: f32, dy: f32) {
-        let back = (self.eye() - self.target).normalize();
-        let right = Vec3::Z.cross(back).normalize();
-        let up = back.cross(right);
-        self.target += (up * dy - right * dx) * (2.0 * self.scale);
+        self.target += (self.up() * dy - self.right * dx) * (2.0 * self.scale);
     }
 
     pub fn zoom(&mut self, factor: f32) {
         self.scale = (self.scale / factor).clamp(0.005, 20.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pole_views_keep_pan_and_fit_stable_in_both_projections() {
+        for view in [View::Top, View::Bottom] {
+            for orthographic in [false, true] {
+                let mut camera = Camera {
+                    orthographic,
+                    ..Camera::default()
+                };
+                camera.set_view(view);
+                camera.zoom(2.0);
+                camera.pan(0.1, 0.2);
+                let center = camera.view_projection(2.0).project_point3(Vec3::ZERO);
+                assert!(
+                    center
+                        .truncate()
+                        .abs_diff_eq(glam::Vec2::new(0.1, -0.4), 1e-5)
+                );
+
+                camera.fit();
+                let matrix = camera.view_projection(2.0);
+                assert_eq!(camera.back(), view.direction());
+                assert_eq!(
+                    matrix.project_point3(Vec3::ZERO).truncate(),
+                    glam::Vec2::ZERO
+                );
+                let near = matrix.project_point3(Vec3::X + camera.back());
+                let far = matrix.project_point3(Vec3::X - camera.back());
+                assert!(near.z < far.z);
+                assert_eq!(near.x == far.x, orthographic);
+            }
+        }
     }
 }

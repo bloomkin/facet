@@ -15,9 +15,10 @@ pub struct Vertex {
 pub struct MeshInfo {
     pub dimensions: [f64; 3],
     pub triangles: usize,
-    pub millimeters: bool,
+    pub units: Units,
 }
 
+#[derive(Clone, Copy)]
 pub enum Units {
     Unspecified,
     Millimeters,
@@ -112,7 +113,7 @@ impl MeshBuilder {
             info: MeshInfo {
                 dimensions: (self.max - self.min).to_array(),
                 triangles: vertices.len() / 3,
-                millimeters: matches!(units, Units::Millimeters),
+                units,
             },
             min_z: ((self.min.z - center.z) / radius) as f32,
             vertices,

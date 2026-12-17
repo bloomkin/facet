@@ -1,12 +1,14 @@
 mod camera;
+mod cube;
 mod macos;
 mod mesh;
 mod reload;
 mod renderer;
 mod step;
+mod toolbar;
 
 use camera::Camera;
-use mesh::Mesh;
+use mesh::{Mesh, MeshInfo};
 use reload::Reload;
 use renderer::Renderer;
 use rune::{App, AppHandle, AppSpec, Chrome, Cx, El, Key, Tx, WindowSpec, el};
@@ -17,14 +19,36 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Mode {
+    #[default]
+    Solid,
+    Edges,
+    Wireframe,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Display {
+    mode: Mode,
+    grid: bool,
+    axes: bool,
+    // Linear RGB. None uses the system background or original model colors.
+    background: Option<[f32; 3]>,
+    model: Option<[f32; 3]>,
+}
+
 struct Viewer {
     handle: AppHandle<Viewer>,
     camera: Camera,
+    display: Display,
+    toolbar: toolbar::State,
+    cube_hover: Option<glam::Vec3>,
     document: Option<Document>,
 }
 
 struct Document {
     path: PathBuf,
+    info: MeshInfo,
     pending_mesh: Option<Mesh>,
     _watcher: Option<Reload>,
 }
@@ -39,6 +63,7 @@ impl Document {
                 };
                 match result {
                     Ok(mesh) => {
+                        doc.info = mesh.info;
                         doc.pending_mesh = Some(mesh);
                         tx.set_title(doc.title());
                     }
@@ -54,6 +79,7 @@ impl Document {
         })?;
         Ok(Self {
             path,
+            info: mesh.info,
             pending_mesh: Some(mesh),
             _watcher: watcher,
         })
@@ -78,14 +104,25 @@ impl Viewer {
     }
 }
 
-fn view(_: &Viewer, cx: &mut Cx<Viewer>) -> El {
+fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
+    let root = el().w_full().h_full().on_drop_files(open_files);
+    if viewer.document.is_none() {
+        return root;
+    }
+    root.child(viewport(cx))
+        .child(cube::view(viewer, cx.system_dark()))
+        .child(toolbar::view(viewer, cx))
+}
+
+fn viewport(cx: &Cx<Viewer>) -> El {
     let (width, height) = cx.window_size();
     let span = width.min(height).max(1.0);
 
     el().w_full()
         .h_full()
-        .on_drop_files(open_files)
-        .on_drag(move |viewer: &mut Viewer, drag, _| {
+        .on_drag(move |viewer: &mut Viewer, drag, tx| {
+            tx.instant();
+            toolbar::dismiss(viewer);
             // Rune reports cumulative travel from the start of the drag.
             let [x, y] = drag.data_xy();
             let dx = (drag.dx - x) / span;
@@ -140,12 +177,18 @@ fn open_files(viewer: &mut Viewer, paths: &[PathBuf], tx: &mut Tx) {
 fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
     let mut spec = AppSpec::without_init("Facet", (1024.0, 768.0), view);
-    spec.on_key = Some(|viewer, event, _| {
-        if matches!(&event.key, Key::Text(s) if s.eq_ignore_ascii_case("f")) {
-            viewer.camera = Camera::default();
-            return true;
+    // Keep room for the compact toolbar and its tallest popover.
+    spec.min_size = Some((420.0, 320.0));
+    spec.on_key = Some(|viewer, event, tx| {
+        if viewer.document.is_none() || event.mods.cmd || event.mods.ctrl || event.mods.alt {
+            return false;
         }
-        false
+        tx.instant();
+        match &event.key {
+            Key::Escape => toolbar::dismiss(viewer),
+            Key::Text(key) => toolbar::key(viewer, key),
+            _ => false,
+        }
     });
     let mut app = App::new(spec).chrome(Chrome {
         full_size_content: false,
@@ -171,6 +214,9 @@ fn window(path: Option<&Path>) -> io::Result<WindowSpec<Viewer>> {
     let viewer = Viewer {
         handle,
         camera: Camera::default(),
+        display: Display::default(),
+        toolbar: toolbar::State::default(),
+        cube_hover: None,
         document,
     };
     let app = macos::configure(app.with_state(viewer).compositor(Renderer::default()));

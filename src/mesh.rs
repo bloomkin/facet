@@ -1,7 +1,9 @@
 mod picking;
+mod vertices;
+pub use vertices::Vertices;
 
 use glam::{DVec3, Vec3};
-use std::{fs::File, io, path::Path};
+use std::{fs::File, io, path::Path, sync::Arc};
 
 const DEFAULT_COLOR: [f32; 3] = [0.61, 0.74, 0.87];
 
@@ -44,7 +46,7 @@ pub struct Hit {
 }
 
 pub struct Mesh {
-    pub vertices: Vec<Vertex>,
+    pub vertices: Arc<Vertices>,
     pub info: MeshInfo,
     pub min_z: f32,
     bvh: obvhs::bvh2::Bvh2,
@@ -52,6 +54,10 @@ pub struct Mesh {
 }
 
 impl Mesh {
+    pub fn vertex_capacity(&self) -> usize {
+        self.vertices.reload_capacity()
+    }
+
     pub fn load(path: &Path, vertex_capacity: usize) -> io::Result<Self> {
         let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
         match extension.to_str() {
@@ -66,18 +72,17 @@ impl Mesh {
 
     fn read_stl(input: &mut (impl io::Read + io::Seek)) -> io::Result<Self> {
         let triangles = stl_io::create_stl_reader(input)?;
-        let mut builder = MeshBuilder::with_capacity(triangles.size_hint().0 * 3);
+        let mut builder = MeshBuilder::with_capacity(triangles.size_hint().0 * 3)?;
         for triangle in triangles {
             // STL facet normals can be zero or stale. Rebuild them from winding.
-            builder.triangle(triangle?.vertices.map(|v| v.0.map(f64::from)), None, None);
+            builder.triangle(triangle?.vertices.map(|v| v.0.map(f64::from)), None, None)?;
         }
         builder.finish(Units::Unspecified)
     }
 }
 
-#[derive(Default)]
 pub struct MeshBuilder {
-    vertices: Vec<Vertex>,
+    vertices: Vertices,
     origin: Option<DVec3>,
     min: DVec3,
     max: DVec3,
@@ -85,11 +90,14 @@ pub struct MeshBuilder {
 }
 
 impl MeshBuilder {
-    pub fn with_capacity(vertices: usize) -> Self {
-        Self {
-            vertices: Vec::with_capacity(vertices),
-            ..Self::default()
-        }
+    pub fn with_capacity(vertices: usize) -> io::Result<Self> {
+        Ok(Self {
+            vertices: Vertices::new(vertices)?,
+            origin: None,
+            min: DVec3::ZERO,
+            max: DVec3::ZERO,
+            face_starts: Vec::new(),
+        })
     }
 
     pub fn begin_face(&mut self) {
@@ -101,11 +109,11 @@ impl MeshBuilder {
         points: [[f64; 3]; 3],
         normals: Option<[[f64; 3]; 3]>,
         color: Option<[f32; 3]>,
-    ) {
+    ) -> io::Result<()> {
         let points = points.map(DVec3::from_array);
         let [a, b, c] = points;
         let Some(face) = (b - a).cross(c - a).try_normalize() else {
-            return;
+            return Ok(());
         };
         // Shift far-away CAD coordinates before narrowing to the GPU's f32 format.
         let origin = *self.origin.get_or_insert(a);
@@ -125,8 +133,9 @@ impl MeshBuilder {
                     .as_i16vec4()
                     .to_array(),
                 color,
-            });
+            })?;
         }
+        Ok(())
     }
 
     pub fn finish(self, units: Units) -> io::Result<Mesh> {
@@ -145,7 +154,7 @@ impl MeshBuilder {
             .map(|v| offset(v).length_squared())
             .fold(0.0, f64::max)
             .sqrt();
-        for vertex in &mut vertices {
+        for vertex in vertices.as_mut_slice() {
             vertex.position = (offset(vertex) / radius).as_vec3().to_array();
         }
         let bvh = picking::index(&vertices);
@@ -158,7 +167,7 @@ impl MeshBuilder {
                 units,
             },
             min_z: ((self.min.z - center.z) / radius) as f32,
-            vertices,
+            vertices: Arc::new(vertices),
         })
     }
 }

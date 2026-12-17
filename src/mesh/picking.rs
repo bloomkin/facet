@@ -168,10 +168,12 @@ mod tests {
 
     #[test]
     fn spatial_sort_preserves_triangle_ids_across_partial_leaves() {
-        let mut builder = MeshBuilder::default();
+        let mut builder = MeshBuilder::with_capacity(0).unwrap();
         for i in 0..37 {
             let x = f64::from((i * 13) % 37);
-            builder.triangle([[x, 0., 0.], [x + 0.5, 0., 0.], [x, 1., 0.]], None, None);
+            builder
+                .triangle([[x, 0., 0.], [x + 0.5, 0., 0.], [x, 1., 0.]], None, None)
+                .unwrap();
         }
         let mesh = builder.finish(Units::Unspecified).unwrap();
         for (i, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
@@ -183,7 +185,7 @@ mod tests {
 
     #[test]
     fn closest_hit_on_shared_edge_fits_only_the_connected_plane() {
-        let mut builder = MeshBuilder::default();
+        let mut builder = MeshBuilder::with_capacity(0).unwrap();
         for [a, b, c] in [
             [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
             [[0., 0., 1.], [1., 0., 1.], [0., 1., 1.]],
@@ -191,7 +193,7 @@ mod tests {
             [[0., 0., 1.], [0., 1., 1.], [0., 0., 0.]],
             [[2., 0., 1.], [3., 0., 1.], [2., 1., 1.]],
         ] {
-            builder.triangle([a, b, c], None, None);
+            builder.triangle([a, b, c], None, None).unwrap();
         }
         let mesh = builder.finish(Units::Unspecified).unwrap();
         let top =

@@ -65,13 +65,15 @@ mod tests {
 
     #[test]
     fn outlines_keep_boundaries_and_folds_but_skip_the_quad_diagonal() {
-        let mut builder = MeshBuilder::default();
+        let mut builder = MeshBuilder::with_capacity(0).unwrap();
         for triangle in [
             [Vec3::ZERO, Vec3::X, Vec3::Y],
             [Vec3::Y, Vec3::X, Vec3::X + Vec3::Y],
             [Vec3::X, Vec3::ZERO, Vec3::Z],
         ] {
-            builder.triangle(triangle.map(|p| p.as_dvec3().to_array()), None, None);
+            builder
+                .triangle(triangle.map(|p| p.as_dvec3().to_array()), None, None)
+                .unwrap();
         }
         let mesh = builder.finish(Units::Unspecified).unwrap();
         let (lines, features) = indices(&mesh.vertices);

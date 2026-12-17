@@ -6,12 +6,12 @@ use std::io;
 pub fn read(mut input: impl io::Read, vertex_capacity: usize) -> io::Result<Mesh> {
     let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     let solids = Solid::read_step(&mut input, Default::default()).map_err(invalid)?;
-    let mut builder = MeshBuilder::with_capacity(vertex_capacity);
+    let mut builder = MeshBuilder::with_capacity(vertex_capacity)?;
     if let [solid] = solids.as_slice() {
         append(
             &mut builder,
             Solid::mesh([solid], Default::default()).map_err(invalid)?,
-        );
+        )?;
     } else {
         // Placed instances may share mutable OpenCascade triangulations. Deep-copy
         // before parallel meshing and bound temporary geometry to one batch.
@@ -22,7 +22,7 @@ pub fn read(mut input: impl io::Read, vertex_capacity: usize) -> io::Result<Mesh
                 .map(|solid| Solid::mesh([&solid], Default::default()))
                 .collect();
             for mesh in meshes {
-                append(&mut builder, mesh.map_err(invalid)?);
+                append(&mut builder, mesh.map_err(invalid)?)?;
             }
         }
     }
@@ -30,7 +30,7 @@ pub fn read(mut input: impl io::Read, vertex_capacity: usize) -> io::Result<Mesh
 }
 
 // Keep placed solids' face ranges independent even if their face IDs match.
-fn append(builder: &mut MeshBuilder, mesh: cadrum::Mesh) {
+fn append(builder: &mut MeshBuilder, mesh: cadrum::Mesh) -> io::Result<()> {
     let mut color = None;
     let mut previous = None;
     for (&indices, &face) in mesh.indices.as_chunks::<3>().0.iter().zip(&mesh.face_ids) {
@@ -44,8 +44,9 @@ fn append(builder: &mut MeshBuilder, mesh: cadrum::Mesh) {
         }
         let points = indices.map(|i| mesh.vertices[i].to_array());
         let normals = indices.map(|i| mesh.normals[i].to_array());
-        builder.triangle(points, Some(normals), color);
+        builder.triangle(points, Some(normals), color)?;
     }
+    Ok(())
 }
 
 #[cfg(test)]

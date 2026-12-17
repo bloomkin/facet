@@ -36,9 +36,10 @@ print(next(pathlib.Path(p["manifest_path"]).parent for p in json.load(sys.stdin)
 
 # The sys crate bundles jemalloc under its own license.
 cp "$(crate_dir tikv-jemalloc-sys)/jemalloc/COPYING" "$resources/jemalloc-LICENSE.txt"
-rune_root="$(crate_dir rune)/../.."
+rune_dir="$(crate_dir rune)"
+rune_root="$rune_dir/../.."
 cp "$rune_root/LICENSE" "$resources/Rune-LICENSE.txt"
-cp "$rune_root/crates/rune-text/assets/Inter-LICENSE.txt" "$resources/"
+cp "$rune_dir/assets/Inter-LICENSE.txt" "$resources/"
 cp "$rune_root/THIRD_PARTY_NOTICES.md" "$resources/Rune-THIRD-PARTY-NOTICES.md"
 cp "$rust_copyright" "$resources/Rust-standard-library-COPYRIGHT.html"
 

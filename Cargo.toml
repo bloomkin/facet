@@ -13,15 +13,15 @@ glam = "0.34"
 memmap2 = "0.9"
 notify = "9"
 obvhs = { version = "0.4", features = ["small_bvh2_node"] }
-rune = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", default-features = false, features = ["svg", "text-system", "layer-effects", "native-file-dialog", "macos-standard-menus", "metal-backend"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "3e3d6b32e1c2fa48f766f497515ac61e8abeb7fa", default-features = false, features = ["icons", "layer-effects", "native-file-dialog", "macos-standard-menus", "metal-backend"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tikv-jemalloc-sys = { version = "0.8", default-features = false, features = ["override_allocator_on_supported_platforms"] }
-rune-objc = { git = "https://github.com/anomalyco/rune", rev = "a3acb207c530b0d1b71a3e3c5a015e33c943d729", features = ["metal"] }
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "3e3d6b32e1c2fa48f766f497515ac61e8abeb7fa", features = ["metal"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "block2", "NSDocumentController", "NSAlert", "NSWindow", "NSResponder", "NSApplication", "NSControl", "NSButton", "NSView", "std"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSBundle", "NSError", "NSURL", "NSArray", "NSString", "NSObject", "std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSBundle", "NSURL", "NSString", "std"] }
 
 [profile.release]
 opt-level = 3

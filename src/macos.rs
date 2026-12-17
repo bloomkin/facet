@@ -1,3 +1,5 @@
+mod updater;
+
 use crate::{Viewer, open_files};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSAlert, NSDocumentController};
@@ -6,7 +8,10 @@ use rune::{App, AppHandle, FileDialogOptions, MenuItem, Tx};
 use std::{io, path::Path};
 
 pub fn configure(mut app: App<Viewer>) -> App<Viewer> {
-    for item in file_menu() {
+    if updater::configured() {
+        app.handle().update(|_, _| updater::start());
+    }
+    for item in menu() {
         app = app.menu_item(item);
     }
     app.on_open_files(open_files)
@@ -41,18 +46,24 @@ pub fn note_opened(path: &Path, handle: &AppHandle<Viewer>) {
 }
 
 fn refresh(handle: &AppHandle<Viewer>) {
-    if let Err(error) = handle.set_menu(file_menu()) {
+    if let Err(error) = handle.set_menu(menu()) {
         eprintln!("facet: {error}");
     }
 }
 
-fn file_menu() -> [MenuItem<Viewer>; 2] {
-    [
+fn menu() -> Vec<MenuItem<Viewer>> {
+    let mut items = vec![
         MenuItem::new("Open…", |_, tx| choose_files(tx))
             .key_equivalent("mod+o".parse().unwrap())
             .menu("File"),
         MenuItem::submenu("Open Recent", recent_items()).menu("File"),
-    ]
+    ];
+    if updater::configured() {
+        items.push(MenuItem::new("Check for Updates…", |_, _| {
+            updater::check()
+        }));
+    }
+    items
 }
 
 fn recent_items() -> Vec<MenuItem<Viewer>> {

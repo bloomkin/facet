@@ -69,7 +69,7 @@ pub fn triangle_indices(indices: &[u32], triangle: usize) -> [u32; 3] {
     }
 }
 
-pub fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
+pub(crate) fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(io::ErrorKind::Interrupted.into());
     }
@@ -105,21 +105,21 @@ impl Mesh {
 
 pub struct MeshBuilder {
     pub(crate) vertices: Vertices,
-    pub indices: Indices,
+    pub(crate) indices: Indices,
     origin: Option<DVec3>,
     min: DVec3,
     max: DVec3,
     face_starts: Vec<usize>,
 }
 
-pub fn pack_normal(normal: DVec3) -> [i16; 4] {
+pub(crate) fn pack_normal(normal: DVec3) -> [i16; 4] {
     (normal.as_vec3().extend(0.) * i16::MAX as f32)
         .round()
         .as_i16vec4()
         .to_array()
 }
 
-pub fn pack_color(color: Option<[f32; 3]>) -> [u16; 4] {
+pub(crate) fn pack_color(color: Option<[f32; 3]>) -> [u16; 4] {
     (Vec3::from(color.unwrap_or(DEFAULT_COLOR)).extend(1.) * u16::MAX as f32)
         .round()
         .as_u16vec4()

@@ -122,8 +122,8 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
             Action::Fit | Action::Reset | Action::Hide | Action::Isolate => item,
             _ => item.checked(action.selected(viewer)),
         });
-        if matches!(action, Action::Fit) {
-            items.push(
+        match action {
+            Action::Fit => items.push(
                 MenuItem::new("Zoom to Face", |viewer, tx| {
                     if crate::navigation::align(viewer, true) {
                         tx.instant();
@@ -133,40 +133,41 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
                 .enabled(enabled)
                 .key_equivalent("space".parse().unwrap())
                 .keys_first(),
-            );
-        }
-        if matches!(action, Action::Panel(Panel::Views)) {
-            for (index, (view, label)) in View::STANDARD.into_iter().enumerate() {
-                items.push(
-                    MenuItem::with_action(label, move |viewer: &mut Viewer, tx| {
-                        viewer.select_view(view, tx)
-                    })
-                    .key_equivalent(format!("mod+{}", index + 1).parse().unwrap())
-                    .enabled(enabled)
-                    .menu("View"),
-                );
-            }
-        }
-        if matches!(action, Action::Panel(Panel::Colors)) {
-            for (name, model, current) in [
-                ("Model Color", true, viewer.display.model),
-                ("Background Color", false, viewer.display.background),
-            ] {
-                let colors = toolbar::swatches().map(|(title, paint)| {
-                    let rgb = paint.map(|c| [c.r, c.g, c.b]);
-                    MenuItem::with_action(title, move |s, tx| {
-                        tx.instant();
-                        toolbar::select_color(s, model, rgb);
-                    })
-                    .id(format!("{name}-{title}"))
-                    .checked(current == rgb)
-                });
-                items.push(
-                    MenuItem::submenu(name, colors)
+            ),
+            Action::Panel(Panel::Views) => {
+                for (index, (view, label)) in View::STANDARD.into_iter().enumerate() {
+                    items.push(
+                        MenuItem::with_action(label, move |viewer: &mut Viewer, tx| {
+                            viewer.select_view(view, tx)
+                        })
+                        .key_equivalent(format!("mod+{}", index + 1).parse().unwrap())
                         .enabled(enabled)
                         .menu("View"),
-                );
+                    );
+                }
             }
+            Action::Panel(Panel::Colors) => {
+                for (name, model, current) in [
+                    ("Model Color", true, viewer.display.model),
+                    ("Background Color", false, viewer.display.background),
+                ] {
+                    let colors = toolbar::swatches().map(|(title, paint)| {
+                        let rgb = paint.map(|c| [c.r, c.g, c.b]);
+                        MenuItem::with_action(title, move |s, tx| {
+                            tx.instant();
+                            toolbar::select_color(s, model, rgb);
+                        })
+                        .id(format!("{name}-{title}"))
+                        .checked(current == rgb)
+                    });
+                    items.push(
+                        MenuItem::submenu(name, colors)
+                            .enabled(enabled)
+                            .menu("View"),
+                    );
+                }
+            }
+            _ => {}
         }
     }
     items.push(

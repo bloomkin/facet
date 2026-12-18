@@ -129,7 +129,10 @@ impl Action {
                 };
                 viewer.toolbar.panel = (open != Some(panel)).then_some(panel);
             }
-            Self::Fit => viewer.camera.fit(),
+            Self::Fit => {
+                let doc = viewer.document.as_ref().unwrap();
+                viewer.camera.fit(doc.inspection.fit_sphere(&doc.mesh));
+            }
             Self::Reset => viewer.camera.reset(),
             Self::Projection => viewer.camera.toggle_projection(),
             Self::Grid => viewer.display.grid = !viewer.display.grid,
@@ -260,7 +263,7 @@ pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
     let divider = || el().size(1.0, 19.0).mx(4.0).fill(t.foreground.alpha(0.16));
     let button =
         |glyph, label, action: Action| t.button(glyph, label, action.selected(viewer), action);
-    let mut fit = button(&icons::FIT, "Fit model (F)", Action::Fit);
+    let mut fit = button(&icons::FIT, "Fit visible geometry (F)", Action::Fit);
     let mut views = button(
         &icons::VIEWS,
         "Standard views (V)",

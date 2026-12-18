@@ -87,7 +87,7 @@ fn interrupt_then_snap_to_opposite_pole_without_losing_fit_or_orientation() {
     assert!(camera.back().abs_diff_eq(-Vec3::Y, 1e-5));
     camera.set_view(View::Bottom);
     assert!(!camera.advance(Instant::now() + Duration::from_secs(1)));
-    camera.fit();
+    camera.fit((Vec3::ZERO, 1.));
     camera.finish_animation();
     assert_eq!(camera.back(), -Vec3::Z);
     assert_eq!(camera.right(), Vec3::X);
@@ -107,7 +107,7 @@ fn turntable_crosses_both_poles_without_rolling() {
         assert!(camera.back().abs_diff_eq(direction, 1e-5));
         assert!(camera.right().abs_diff_eq(Vec3::X, 1e-5));
         // Fit must preserve the current orientation throughout its animation.
-        camera.fit();
+        camera.fit((Vec3::ZERO, 1.));
         let start = camera.motion.as_ref().unwrap().start;
         camera.advance(start + Duration::from_millis(125));
         assert!(camera.back().abs_diff_eq(direction, 1e-5));
@@ -142,7 +142,7 @@ fn twist_rotates_about_cursor_and_fit_keeps_the_roll() {
     }
     let after = screen(&camera, size, point);
     assert!(after.abs_diff_eq(cursor - Vec2::Y * radius, 0.001));
-    camera.fit();
+    camera.fit((Vec3::ZERO, 1.));
     camera.finish_animation();
     assert!(camera.up().abs_diff_eq(Vec3::X, 1e-5));
     let pivot = Vec3::new(0.2, 0., 0.3);

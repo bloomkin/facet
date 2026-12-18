@@ -1,3 +1,5 @@
+use crate::mesh::Mesh;
+use glam::Vec3;
 use std::ops::Range;
 
 pub struct Component {
@@ -6,7 +8,25 @@ pub struct Component {
     pub details: Vec<(String, String)>,
     pub indices: Range<u32>,
     pub vertices: Range<u32>,
-    pub bounds: [glam::Vec3; 2],
+    pub bounds: [Vec3; 2],
+}
+
+impl Component {
+    fn points<'a>(&self, mesh: &'a Mesh) -> impl Iterator<Item = Vec3> + use<'a> {
+        mesh.vertices[self.vertices.start as usize..self.vertices.end as usize]
+            .iter()
+            .map(|v| Vec3::from(v.position))
+    }
+
+    pub fn update_bounds(&mut self, mesh: &Mesh) {
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        for p in self.points(mesh) {
+            min = min.min(p);
+            max = max.max(p);
+        }
+        self.bounds = [min, max];
+    }
 }
 
 #[derive(Default)]
@@ -66,6 +86,33 @@ impl Inspection {
         self.isolated = None;
     }
 
+    pub fn fit_sphere(&self, mesh: &Mesh) -> (Vec3, f32) {
+        // The entire mesh is already normalized to a unit sphere.
+        if !self.filtered() {
+            return (Vec3::ZERO, 1.);
+        }
+        let visible = mesh
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.visible(*i))
+            .map(|(_, part)| part);
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        for part in visible.clone() {
+            min = min.min(part.bounds[0]);
+            max = max.max(part.bounds[1]);
+        }
+        let center = (min + max) * 0.5;
+        // Match the initial framing without counting empty corners of the box.
+        let radius = visible
+            .flat_map(|part| part.points(mesh))
+            .map(|p| p.distance_squared(center))
+            .fold(0., f32::max)
+            .sqrt();
+        (center, radius)
+    }
+
     pub fn draw(
         &self,
         count: u32,
@@ -91,9 +138,8 @@ impl Inspection {
 }
 
 #[test]
-fn hidden_instances_are_skipped_by_drawing_and_picking() {
+fn drawing_picking_and_fit_use_the_same_visible_instances() {
     use crate::mesh::{MeshBuilder, Units};
-    use glam::Vec3;
     let mut builder = MeshBuilder::with_capacity(0).unwrap();
     let mut parts = Vec::new();
     for i in 0..4 {
@@ -111,8 +157,11 @@ fn hidden_instances_are_skipped_by_drawing_and_picking() {
         });
     }
     let mut mesh = builder.finish(Units::Millimeters, &false.into()).unwrap();
+    for part in &mut parts {
+        part.update_bounds(&mesh);
+    }
     mesh.components = parts;
-    let state = Inspection {
+    let mut state = Inspection {
         hidden: [0, 3].into(),
         ..Default::default()
     };
@@ -125,6 +174,15 @@ fn hidden_instances_are_skipped_by_drawing_and_picking() {
     assert_eq!(draws, vec![3..9]);
     let hit = mesh.pick_visible(Vec3::Z * 2., -Vec3::Z, &state).unwrap();
     assert_eq!(mesh.component_at(hit.triangle), 2);
+    let (center, radius) = state.fit_sphere(&mesh);
+    assert_eq!(center, Vec3::ZERO);
+    assert!(radius < 1.);
+    state.isolated = Some(2);
+    let (isolated, smaller) = state.fit_sphere(&mesh);
+    assert!(smaller < radius);
+    assert!(isolated.abs_diff_eq(hit.point, 1e-5));
+    state.show_all();
+    assert_eq!(state.fit_sphere(&mesh), (Vec3::ZERO, 1.));
 }
 
 #[test]

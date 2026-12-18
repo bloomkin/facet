@@ -217,14 +217,14 @@ impl Camera {
         self.restore_perspective = false;
     }
 
-    pub fn fit(&mut self) {
+    pub fn fit(&mut self, (center, radius): (Vec3, f32)) {
         self.revision += 1;
         self.motion = Some(Transition::new(
             self.pose,
             Pose {
-                pivot: Vec3::ZERO,
+                pivot: center,
                 offset: Vec3::ZERO,
-                scale: Self::FIT,
+                scale: (Self::FIT * radius).max(Self::MIN_SCALE),
                 ..self.pose
             },
         ));

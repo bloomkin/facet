@@ -79,11 +79,13 @@ fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
         };
     };
     let mut root = root.child(navigation::viewport(cx).child(cube::view(viewer, &theme)));
-    if doc.inspection.filtered() && viewer.toolbar.panel != Some(toolbar::Panel::Info) {
+    if (doc.inspection.filtered() || viewer.toolbar.panel == Some(toolbar::Panel::Hidden))
+        && viewer.toolbar.panel != Some(toolbar::Panel::Info)
+    {
         root = root.child(toolbar::visibility(
             &theme,
             doc,
-            viewer.toolbar.panel == Some(toolbar::Panel::Hidden),
+            &viewer.toolbar,
             cx.window_size().1,
         ));
     }
@@ -170,16 +172,21 @@ fn viewer_app() -> App<Viewer> {
     // Keep room for the compact toolbar and its tallest popover.
     spec.min_size = Some((420.0, 320.0));
     spec.poll = Some(|viewer, _, tx| {
+        let now = Instant::now();
+        let expired = viewer.toolbar.expire(now, tx);
+        if expired {
+            tx.instant();
+        }
         let camera = &mut viewer.camera;
         if !camera.animating() {
-            return false;
+            return expired;
         }
         let (right, up) = (camera.right(), camera.up());
-        camera.advance(Instant::now());
+        camera.advance(now);
         // Projection and fit only affect the Metal camera. The view cube needs
         // a new layout only when its orientation changes.
         if right.abs_diff_eq(camera.right(), 1e-6) && up.abs_diff_eq(camera.up(), 1e-6) {
-            return false;
+            return expired;
         }
         tx.instant();
         true

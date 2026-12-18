@@ -6,6 +6,7 @@ pub struct Component {
     pub details: Vec<(String, String)>,
     pub indices: Range<u32>,
     pub vertices: Range<u32>,
+    pub bounds: [glam::Vec3; 2],
 }
 
 #[derive(Default)]
@@ -30,8 +31,10 @@ impl Inspection {
         self.hidden.iter().copied()
     }
 
-    pub fn show(&mut self, i: usize) {
-        self.hidden.remove(&i);
+    pub fn toggle_row(&mut self, i: usize) {
+        if !self.hidden.remove(&i) {
+            self.hidden.insert(i);
+        }
     }
 
     pub fn show_all(&mut self) {
@@ -58,7 +61,7 @@ impl Inspection {
         if self.visible(i) {
             self.hidden.insert(i);
         } else {
-            self.show(i);
+            self.hidden.remove(&i);
         }
         self.isolated = None;
     }
@@ -104,6 +107,7 @@ fn hidden_instances_are_skipped_by_drawing_and_picking() {
             details: vec![],
             indices: i * 3..i * 3 + 3,
             vertices: i * 3..i * 3 + 3,
+            bounds: Default::default(),
         });
     }
     let mut mesh = builder.finish(Units::Millimeters, &false.into()).unwrap();

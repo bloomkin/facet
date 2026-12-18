@@ -16,12 +16,38 @@ pub enum Panel {
     Views,
     Colors,
     Info,
+    Component,
     Hidden,
 }
 
 #[derive(Default)]
 pub struct State {
     pub panel: Option<Panel>,
+    // Snapshot the list while open so a restored row stays under the pointer.
+    rows: std::collections::BTreeMap<usize, Option<std::time::Instant>>,
+    hovered: Option<usize>,
+}
+
+impl State {
+    pub fn preview(&self) -> Option<usize> {
+        self.hovered.filter(|_| self.panel == Some(Panel::Hidden))
+    }
+
+    pub fn expire(&mut self, now: std::time::Instant, tx: &mut Tx) -> bool {
+        if self.panel != Some(Panel::Hidden) {
+            return false;
+        }
+        let count = self.rows.len();
+        self.rows.retain(|_, due| due.is_none_or(|at| at > now));
+        if let Some(next) = self.rows.values().flatten().min() {
+            tx.wake_after(next.duration_since(now));
+        }
+        if self.rows.is_empty() {
+            self.panel = None;
+            self.hovered = None;
+        }
+        count != self.rows.len()
+    }
 }
 
 pub fn dismiss(viewer: &mut Viewer) -> bool {
@@ -36,6 +62,7 @@ pub fn dismiss(viewer: &mut Viewer) -> bool {
 pub enum Action {
     Fit,
     Reset,
+    Inspect,
     Hide,
     Isolate,
     Projection,
@@ -49,6 +76,7 @@ impl Action {
     pub fn selected(self, viewer: &Viewer) -> bool {
         match self {
             Self::Fit | Self::Reset | Self::Hide | Self::Isolate => false,
+            Self::Inspect => matches!(viewer.toolbar.panel, Some(Panel::Info | Panel::Component)),
             Self::Projection => viewer.camera.orthographic,
             Self::Mode(mode) => viewer.display.mode == mode,
             Self::Grid => viewer.display.grid,
@@ -86,6 +114,21 @@ impl Action {
                     doc.inspection.toggle_isolation();
                 }
             }
+            Self::Inspect => {
+                let panel = if viewer
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .inspection
+                    .selected
+                    .is_some()
+                {
+                    Panel::Component
+                } else {
+                    Panel::Info
+                };
+                viewer.toolbar.panel = (open != Some(panel)).then_some(panel);
+            }
             Self::Fit => viewer.camera.fit(),
             Self::Reset => viewer.camera.reset(),
             Self::Projection => viewer.camera.toggle_projection(),
@@ -93,6 +136,17 @@ impl Action {
             Self::Axes => viewer.display.axes = !viewer.display.axes,
             Self::Mode(mode) => viewer.display.mode = mode,
             Self::Panel(panel) => viewer.toolbar.panel = (open != Some(panel)).then_some(panel),
+        }
+        if viewer.toolbar.panel == Some(Panel::Hidden) {
+            viewer.toolbar.hovered = None;
+            viewer.toolbar.rows = viewer
+                .document
+                .as_ref()
+                .unwrap()
+                .inspection
+                .hidden()
+                .map(|i| (i, None))
+                .collect();
         }
         crate::macos::refresh(viewer);
     }
@@ -111,7 +165,7 @@ pub const COMMANDS: &[(Action, &str, &str)] = &[
     (Action::Panel(Panel::Colors), "Colors", "c"),
     (Action::Hide, "Hide or Show Selection", "h"),
     (Action::Isolate, "Toggle Isolation", "i"),
-    (Action::Panel(Panel::Info), "Model Information", "shift+i"),
+    (Action::Inspect, "Information", "shift+i"),
 ];
 
 pub fn key(viewer: &mut Viewer, key: &str, shift: bool) -> bool {
@@ -266,6 +320,18 @@ pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
     if let Some(panel) = panel {
         let (anchor, content) = match panel {
             Panel::Hidden => return overlay,
+            Panel::Component => {
+                if let Some(i) = doc.inspection.selected {
+                    overlay = overlay.child(inspector::component(
+                        t,
+                        viewer,
+                        i,
+                        width,
+                        height - BOTTOM_INSET,
+                    ));
+                }
+                return overlay;
+            }
             Panel::Views => (&icons::VIEWS, views_panel(t)),
             Panel::Colors => (&icons::PALETTE, colors(t, viewer)),
             Panel::Info => (&icons::INFO, inspector::view(t, doc, height)),

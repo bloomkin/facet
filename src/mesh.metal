@@ -96,6 +96,22 @@ fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& c
     return output_color(albedo * light + float3(shine + rim), camera.srgb);
 }
 
+// Cover two of Facet's four MSAA samples. Overlapping surfaces of the same
+// component cannot accumulate opacity. Reserve near depth for the preview so
+// the closest ghost surface is visible even inside a closed assembly.
+struct Ghost {
+    float4 color [[color(0)]];
+    uint mask [[sample_mask]];
+    float depth [[depth(any)]];
+};
+
+fragment Ghost ghost_fragment(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+    float3 view = normalize(float3(camera.view_origin) - camera.perspective * surface.position);
+    float facing = abs(dot(normalize(surface.normal), view));
+    float3 tint = mix(float3(0.10, 0.83, 1.0), float3(0.015, 0.28, 0.95), facing);
+    return {output_color(tint, camera.srgb), 0x5u, surface.clip.z * 0.001};
+}
+
 struct Line {
     float4 clip [[position]];
     float3 color;

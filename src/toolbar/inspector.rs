@@ -43,9 +43,7 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
         return information(t, mesh.info);
     }
     let mut buttons = row().w_full().center_y().gap(6.);
-    let details = if let Some(i) = state.selected {
-        let part = &parts[i];
-        buttons = buttons.child(action(t, "Model", |d| d.inspection.selected = None));
+    if let Some(i) = state.selected {
         if state.can_toggle_hidden(parts.len()) {
             buttons = buttons.child(action(
                 t,
@@ -64,19 +62,14 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
                 |d| d.inspection.toggle_isolation(),
             ));
         }
-        col()
-            .w_full()
-            .gap(6.)
-            .child(caption(&part.name, t.accent).wrap_anywhere())
-            .child(fields(t, &part.details))
     } else {
         buttons = buttons.child(caption(format!("{} components", parts.len()), t.foreground));
-        col()
-            .w_full()
-            .gap(6.)
-            .child(information(t, mesh.info).w_full().padding(0.))
-            .child(fields(t, &mesh.properties))
-    };
+    }
+    let details = col()
+        .w_full()
+        .gap(6.)
+        .child(information(t, mesh.info).w_full().padding(0.))
+        .child(fields(t, &mesh.properties));
     if state.filtered() {
         buttons = buttons
             .child(spacer())
@@ -157,7 +150,6 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
                 .on_press(move |s: &mut Viewer, tx: &mut Tx| {
                     tx.instant();
                     s.document.as_mut().unwrap().inspection.selected = Some(i);
-                    tx.scroll_to_instant("component-details", 0., 0.);
                     crate::macos::refresh(s);
                 }),
         );
@@ -176,12 +168,53 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
         .padding(12.)
         .gap(8.)
         .child(buttons)
-        .child(scroll("component-details", space * 0.43, details))
+        .child(scroll("model-details", space * 0.43, details))
         .child(rune::el().w_full().h(1.).fill(t.foreground.alpha(0.14)))
         .child(scroll("component-list", space * 0.57, rows))
 }
 
-pub fn visibility(t: &Theme, doc: &Document, expanded: bool, height: f32) -> El {
+pub(super) fn component(t: &Theme, viewer: &Viewer, i: usize, width: f32, height: f32) -> El {
+    use glam::{Vec2, Vec3};
+    let part = &viewer.document.as_ref().unwrap().mesh.components[i];
+    let [lo, hi] = part.bounds;
+    let size = Vec2::new(width, height);
+    let matrix = viewer.camera.view_projection(width / height);
+    let (mut min, mut max) = (size, Vec2::ZERO);
+    for x in [lo.x, hi.x] {
+        for y in [lo.y, hi.y] {
+            for z in [lo.z, hi.z] {
+                let p = matrix.project_point3(Vec3::new(x, y, z));
+                let screen =
+                    ((Vec2::new(p.x, -p.y) + Vec2::ONE) * 0.5 * size).clamp(Vec2::ZERO, size);
+                min = min.min(screen);
+                max = max.max(screen);
+            }
+        }
+    }
+    let rect = [min.x, min.y, max.x - min.x, max.y - min.y];
+    let content = col()
+        .w_full()
+        .gap(9.)
+        .child(caption(&part.name, t.accent).wrap_anywhere())
+        .child(fields(t, &part.details));
+    t.panel(
+        col().w(260.).padding(12.).child(
+            col()
+                .key("component-details")
+                .w_full()
+                .max_h((height - 64.).min(280.))
+                .scroll(ScrollSpec::default())
+                .child(content),
+        ),
+    )
+    .key("component-panel")
+    .anchored_rect(rect, rune::Side::Right, rune::Align::Center, 12.)
+    .anchored_in("viewport")
+    .anchored_margin(12.)
+}
+
+pub fn visibility(t: &Theme, doc: &Document, toolbar: &super::State, height: f32) -> El {
+    let expanded = toolbar.panel == Some(super::Panel::Hidden);
     let state = &doc.inspection;
     let mut bar = row().center_y().gap(6.);
     if state.isolated.is_some() {
@@ -199,7 +232,11 @@ pub fn visibility(t: &Theme, doc: &Document, expanded: bool, height: f32) -> El 
                 .radius(6.)
                 .hover(t.foreground.alpha(0.09))
                 .child(caption(
-                    format!("{} hidden  {arrow}", state.hidden().len()),
+                    if state.hidden().len() == 0 {
+                        format!("All visible  {arrow}")
+                    } else {
+                        format!("{} hidden  {arrow}", state.hidden().len())
+                    },
                     t.foreground,
                 ))
                 .on_press(|s: &mut Viewer, tx: &mut Tx| {
@@ -219,7 +256,7 @@ pub fn visibility(t: &Theme, doc: &Document, expanded: bool, height: f32) -> El 
         .child(bar);
     if expanded && state.isolated.is_none() {
         let mut rows = col().w_full();
-        for i in state.hidden() {
+        for &i in toolbar.rows.keys() {
             let part = &doc.mesh.components[i];
             rows = rows.child(
                 row()
@@ -239,19 +276,41 @@ pub fn visibility(t: &Theme, doc: &Document, expanded: bool, height: f32) -> El 
                             .shrink(),
                     )
                     .child(spacer())
-                    .child(caption("Show", t.accent))
+                    .child(caption(
+                        if state.visible(i) { "Hide" } else { "Show" },
+                        t.accent,
+                    ))
+                    .on_hover_change(move |s: &mut Viewer, inside, tx| {
+                        if s.toolbar.panel != Some(super::Panel::Hidden) {
+                            return;
+                        }
+                        let Some(due) = s.toolbar.rows.get_mut(&i) else {
+                            return;
+                        };
+                        if inside {
+                            s.toolbar.hovered = Some(i);
+                            *due = None;
+                        } else {
+                            if s.toolbar.hovered == Some(i) {
+                                s.toolbar.hovered = None;
+                            }
+                            if s.document.as_ref().unwrap().inspection.visible(i) {
+                                let delay = std::time::Duration::from_millis(400);
+                                *due = Some(std::time::Instant::now() + delay);
+                                tx.wake_after(delay);
+                            }
+                        }
+                        tx.instant();
+                    })
                     .on_press(move |s: &mut Viewer, tx: &mut Tx| {
                         tx.instant();
                         let state = &mut s.document.as_mut().unwrap().inspection;
-                        state.show(i);
-                        if !state.filtered() {
-                            s.toolbar.panel = None;
-                        }
+                        state.toggle_row(i);
                         crate::macos::refresh(s);
                     }),
             );
         }
-        let h = (28. * state.hidden().len() as f32)
+        let h = (28. * toolbar.rows.len() as f32)
             .min(252.)
             .min(height - 150.);
         panel = panel.child(

@@ -58,6 +58,7 @@ pub fn read(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::
                 details,
                 indices: index..index,
                 vertices: vertex..vertex,
+                bounds: Default::default(),
             });
         }
         append(&mut builder, &mesh, &mut outlines)?;
@@ -75,6 +76,17 @@ pub fn read(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::
         }
     }
     let mut model = builder.finish(Units::Millimeters, cancelled)?;
+    for part in &mut components {
+        let vertices = &model.vertices[part.vertices.start as usize..part.vertices.end as usize];
+        let mut min = glam::Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        for v in vertices {
+            let p = glam::Vec3::from(v.position);
+            min = min.min(p);
+            max = max.max(p);
+        }
+        part.bounds = [min, max];
+    }
     model.components = components;
     model.properties = properties;
     model.outlines = outlines;

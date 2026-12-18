@@ -9,6 +9,7 @@ pub(super) struct Pipelines {
     pub device: gpu::DeviceKey,
     pub format: gpu::TextureFormat,
     shared: bool,
+    pub ghost: gpu::RenderPipeline,
     pub solid: gpu::RenderPipeline,
     pub lines: gpu::RenderPipeline,
     pub guides: gpu::RenderPipeline,
@@ -69,6 +70,7 @@ impl Pipelines {
                     ("vertex_main", [0; 3]),
                     ("shared_main", [0; 3]),
                     ("shared_edge", [0; 3]),
+                    ("ghost_fragment", [0; 3]),
                     ("fragment_main", [0; 3]),
                     ("edge_vertex", [0; 3]),
                     ("guide_vertex", [0; 3]),
@@ -81,53 +83,52 @@ impl Pipelines {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline =
-            |vertex, topology, polygon_mode, buffers: &[Option<gpu::VertexBufferLayout<'_>>]| {
-                let line = topology == gpu::PrimitiveTopology::LineList
-                    || polygon_mode == gpu::PolygonMode::Line;
-                device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
-                    label: Some(vertex),
-                    layout: Some(&layout),
-                    vertex: gpu::VertexState {
-                        module: &shader,
-                        entry_point: Some(vertex),
-                        compilation_options: Default::default(),
-                        buffers,
-                    },
-                    primitive: gpu::PrimitiveState {
+        let pipeline = |vertex,
+                        fragment,
                         topology,
                         polygon_mode,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(gpu::DepthStencilState {
-                        format: DEPTH,
-                        depth_write_enabled: Some(!line),
-                        depth_compare: Some(gpu::CompareFunction::LessEqual),
-                        stencil: Default::default(),
-                        bias: Default::default(),
-                    }),
-                    multisample: gpu::MultisampleState {
-                        count: SAMPLES,
-                        ..Default::default()
-                    },
-                    fragment: Some(gpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(if line {
-                            "line_fragment"
-                        } else {
-                            "fragment_main"
-                        }),
-                        compilation_options: Default::default(),
-                        targets: &[Some(gpu::ColorTargetState {
-                            format,
-                            blend: None,
-                            write_mask: gpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
+                        buffers: &[Option<gpu::VertexBufferLayout<'_>>]| {
+            let line = topology == gpu::PrimitiveTopology::LineList
+                || polygon_mode == gpu::PolygonMode::Line;
+            device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
+                label: Some(vertex),
+                layout: Some(&layout),
+                vertex: gpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: gpu::PrimitiveState {
+                    topology,
+                    polygon_mode,
+                    ..Default::default()
+                },
+                depth_stencil: Some(gpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(!line),
+                    depth_compare: Some(gpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: gpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(gpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(gpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: gpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         let buffers = [Some(gpu::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,
             step_mode: gpu::VertexStepMode::Vertex,
@@ -146,10 +147,11 @@ impl Pipelines {
             device: device.key(),
             format,
             shared,
-            solid: pipeline(surface, TriangleList, Fill, layout),
-            lines: pipeline(edge, LineList, Fill, layout),
-            wire: pipeline(edge, TriangleList, Line, layout),
-            guides: pipeline("guide_vertex", LineList, Fill, &[]),
+            ghost: pipeline(surface, "ghost_fragment", TriangleList, Fill, layout),
+            solid: pipeline(surface, "fragment_main", TriangleList, Fill, layout),
+            lines: pipeline(edge, "line_fragment", LineList, Fill, layout),
+            wire: pipeline(edge, "line_fragment", TriangleList, Line, layout),
+            guides: pipeline("guide_vertex", "line_fragment", LineList, Fill, &[]),
         }
     }
 }

@@ -35,19 +35,29 @@ fn fields(t: &Theme, fields: &[(String, String)]) -> El {
     list
 }
 
-fn tree_row(indices: std::ops::Range<u32>) -> El {
-    row().on_hover_change(move |viewer: &mut Viewer, inside, tx| {
-        let toolbar = &mut viewer.toolbar;
-        if toolbar.panel != Some(super::Panel::Info) {
-            return;
-        }
-        if inside {
-            toolbar.tree_hover = Some(indices.clone());
-        } else if toolbar.tree_hover.as_ref() == Some(&indices) {
-            toolbar.tree_hover = None;
-        }
-        tx.instant();
-    })
+fn truncated(label: impl Into<String>, color: rune::Color) -> El {
+    caption(label, color).max_lines(1).truncate_fade().shrink()
+}
+
+fn tree_row(t: &Theme, indices: std::ops::Range<u32>) -> El {
+    row()
+        .w_full()
+        .h(26.)
+        .center_y()
+        .radius(6.)
+        .hover(t.foreground.alpha(0.09))
+        .on_hover_change(move |viewer: &mut Viewer, inside, tx| {
+            let toolbar = &mut viewer.toolbar;
+            if toolbar.panel != Some(super::Panel::Info) {
+                return;
+            }
+            if inside {
+                toolbar.tree_hover = Some(indices.clone());
+            } else if toolbar.tree_hover.as_ref() == Some(&indices) {
+                toolbar.tree_hover = None;
+            }
+            tx.instant();
+        })
 }
 
 pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
@@ -122,20 +132,13 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
                     .indices
                     .end;
                 rows = rows.child(
-                    tree_row(part.indices.start..end_index)
+                    tree_row(t, part.indices.start..end_index)
                         .key(format!("group-{i}-{end}"))
-                        .w_full()
-                        .h(26.)
-                        .center_y()
                         .pl(indent(prefix) - 12.)
-                        .radius(6.)
-                        .hover(t.foreground.alpha(0.09))
-                        .child(
-                            caption(format!("{arrow}  {name}"), t.foreground.alpha(0.75))
-                                .max_lines(1)
-                                .truncate_fade()
-                                .shrink(),
-                        )
+                        .child(truncated(
+                            format!("{arrow}  {name}"),
+                            t.foreground.alpha(0.75),
+                        ))
                         .on_press(move |s: &mut Viewer, tx: &mut Tx| {
                             tx.instant();
                             let groups = &mut s.document.as_mut().unwrap().inspection.collapsed;
@@ -164,22 +167,12 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
             t.foreground
         };
         rows = rows.child(
-            tree_row(part.indices.clone())
+            tree_row(t, part.indices.clone())
                 .key(format!("component-{i}"))
-                .w_full()
-                .h(26.)
-                .center_y()
                 .pl(indent(&part.path))
-                .radius(6.)
                 .fill(t.accent.alpha(if selected { 0.14 } else { 0. }))
-                .hover(t.foreground.alpha(0.09))
                 .help(part.path.clone())
-                .child(
-                    caption(&part.name, fg)
-                        .max_lines(1)
-                        .truncate_fade()
-                        .shrink(),
-                )
+                .child(truncated(&part.name, fg))
                 .on_press(move |s: &mut Viewer, tx: &mut Tx| {
                     tx.instant();
                     s.document
@@ -306,12 +299,7 @@ pub fn visibility(t: &Theme, doc: &Document, toolbar: &super::State, height: f32
                     .radius(6.)
                     .hover(t.foreground.alpha(0.09))
                     .help(part.path.clone())
-                    .child(
-                        caption(&part.name, t.foreground)
-                            .max_lines(1)
-                            .truncate_fade()
-                            .shrink(),
-                    )
+                    .child(truncated(&part.name, t.foreground))
                     .child(spacer())
                     .child(caption(
                         if state.visible(i) { "Hide" } else { "Show" },

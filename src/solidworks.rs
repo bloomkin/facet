@@ -41,38 +41,39 @@ pub fn read(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::
     let mut instance = None;
     for mesh in scene.meshes {
         check_cancelled(cancelled)?;
-        if instance != Some(mesh.instance) {
+        let index = builder.indices.len() as u32;
+        let vertex = builder.vertices.len() as u32;
+        append(&mut builder, &mesh, &mut outlines)?;
+        let part = if instance != Some(mesh.instance) {
             instance = Some(mesh.instance);
-            let mut details = mesh.props.clone();
+            let mut details = mesh.props;
             let path = details
                 .iter()
-                .find(|(k, _)| k == "Component")
-                .map(|(_, v)| v.clone())
+                .position(|(k, _)| k == "Component")
+                .map(|i| details.remove(i).1)
                 .unwrap_or_default();
-            details.retain(|(k, _)| k != "Component");
-            let index = builder.indices.len() as u32;
-            let vertex = builder.vertices.len() as u32;
             components.push(crate::components::Component {
-                name: mesh.name.clone(),
+                name: mesh.name,
                 path,
                 details,
-                indices: index..index,
-                vertices: vertex..vertex,
+                indices: index..builder.indices.len() as u32,
+                vertices: vertex..builder.vertices.len() as u32,
                 bounds: Default::default(),
             });
-        }
-        append(&mut builder, &mesh, &mut outlines)?;
-        let part = components.last_mut().unwrap();
-        part.indices.end = builder.indices.len() as u32;
-        part.vertices.end = builder.vertices.len() as u32;
-        if let Some(material) = &mesh.material
+            components.last_mut().unwrap()
+        } else {
+            let part = components.last_mut().unwrap();
+            part.indices.end = builder.indices.len() as u32;
+            part.vertices.end = builder.vertices.len() as u32;
+            part
+        };
+        if let Some(material) = mesh.material
             && !part
                 .details
                 .iter()
-                .any(|(k, v)| k == "Appearance material" && v == material)
+                .any(|(k, v)| k == "Appearance material" && v == &material)
         {
-            part.details
-                .push(("Appearance material".into(), material.clone()));
+            part.details.push(("Appearance material".into(), material));
         }
     }
     let mut model = builder.finish(Units::Millimeters, cancelled)?;

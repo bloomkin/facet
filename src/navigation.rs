@@ -136,6 +136,22 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
     let window = Vec2::from(cx.window_size());
     let size = (window - Vec2::Y * toolbar::BOTTOM_INSET).max(Vec2::ONE);
     let span = size.min_element();
+    let apply = move |viewer: &mut Viewer,
+                      tx: &mut rune::Tx,
+                      kind: Gesture,
+                      (x, y),
+                      cancelled,
+                      phase,
+                      motion: Motion| {
+        let point = Vec2::new(x, y);
+        if cancelled || cube::contains(point, window) {
+            viewer.navigation.pivots[kind as usize] = None;
+            return false;
+        }
+        tx.instant();
+        motion.apply(viewer, Cursor { point, size }, phase, kind);
+        true
+    };
     el().w_full()
         .h_full()
         .key("viewport")
@@ -201,49 +217,23 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
             };
             motion.apply(viewer, Cursor { point, size }, phase, Gesture::Drag);
         })
-        .on_wheel(move |viewer: &mut Viewer, event, tx| {
-            let point = Vec2::new(event.x, event.y);
-            if event.cancelled || cube::contains(point, window) {
-                viewer.navigation.pivots[Gesture::Wheel as usize] = None;
-                return false;
-            }
-            tx.instant();
-            let delta = Vec2::new(event.dx, event.dy) / span;
-            let motion = if !event.precise || event.mods.ctrl {
-                let ticks = event.ticks.unwrap_or(event.dy / 40.0);
-                Motion::Zoom((ticks * 0.12).exp())
-            } else if event.mods.shift {
-                Motion::Pan(delta)
+        .on_wheel(move |v, e, tx| {
+            let d = Vec2::new(e.dx, e.dy) / span;
+            let m = if !e.precise || e.mods.ctrl {
+                Motion::Zoom((e.ticks.unwrap_or(e.dy / 40.0) * 0.12).exp())
+            } else if e.mods.shift {
+                Motion::Pan(d)
             } else {
-                Motion::Orbit(delta)
+                Motion::Orbit(d)
             };
-            motion.apply(viewer, Cursor { point, size }, event.phase, Gesture::Wheel);
-            true
+            apply(v, tx, Gesture::Wheel, (e.x, e.y), e.cancelled, e.phase, m)
         })
-        .on_rotate(move |viewer: &mut Viewer, event, tx| {
-            let point = Vec2::new(event.x, event.y);
-            if event.cancelled || cube::contains(point, window) {
-                viewer.navigation.pivots[Gesture::Twist as usize] = None;
-                return false;
-            }
-            tx.instant();
-            Motion::Roll(event.degrees.to_radians()).apply(
-                viewer,
-                Cursor { point, size },
-                event.phase,
-                Gesture::Twist,
-            );
-            true
+        .on_rotate(move |v, e, tx| {
+            let m = Motion::Roll(e.degrees.to_radians());
+            apply(v, tx, Gesture::Twist, (e.x, e.y), e.cancelled, e.phase, m)
         })
-        .on_magnify(move |viewer: &mut Viewer, event, tx| {
-            let point = Vec2::new(event.x, event.y);
-            if event.cancelled || cube::contains(point, window) {
-                viewer.navigation.pivots[Gesture::Pinch as usize] = None;
-                return false;
-            }
-            tx.instant();
-            let factor = (1.0 + event.delta).max(f32::EPSILON);
-            Motion::Zoom(factor).apply(viewer, Cursor { point, size }, event.phase, Gesture::Pinch);
-            true
+        .on_magnify(move |v, e, tx| {
+            let m = Motion::Zoom((1.0 + e.delta).max(f32::EPSILON));
+            apply(v, tx, Gesture::Pinch, (e.x, e.y), e.cancelled, e.phase, m)
         })
 }

@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "facet"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "block2",
  "bytemuck",

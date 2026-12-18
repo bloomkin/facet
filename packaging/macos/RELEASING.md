@@ -17,16 +17,18 @@ Omit the model path to open the file picker. The package script uses the `releas
 
 Local builds have no update feed by default. To test updates, set both `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_KEY` when packaging and serve a test feed signed with the matching private key.
 
-## Test STEP Quick Look
+## Test Quick Look
 
 Build with `packaging/macos/package.sh` and open the packaged app once so macOS discovers the two extensions. A plain `cargo run` does not bundle them. Check which copy macOS registered with `pluginkit -mAvv -i io.github.timwedde.facet.Preview` and repeat with `Thumbnail` in place of `Preview`.
 
-In Finder, enable **Show icon preview** in icon view, select a STEP file, and press Space. Drag to orbit. For a separate thumbnail check, use a fresh copy of the file to avoid cached results.
+In Finder, enable **Show icon preview** in icon view, select an STL, STEP, SolidWorks part or assembly file, and press Space. Drag to orbit. For a separate thumbnail check, use a fresh copy of the file to avoid cached results.
 
 ```sh
 mkdir -p target/thumbnails
 qlmanage -t -x -s 512 -o target/thumbnails path/to/model.step
 ```
+
+macOS may select its own STL provider. For SolidWorks, use a model with saved display geometry. Assemblies that require separate part files can open in Facet even when the sandboxed extension cannot read the parts.
 
 ## Configure GitHub Actions
 

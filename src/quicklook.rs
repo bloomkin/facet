@@ -1,7 +1,7 @@
 use std::{
     ffi::{CStr, c_char, c_void},
-    fs::File,
     os::unix::ffi::OsStrExt,
+    path::Path,
     sync::atomic::AtomicBool,
 };
 
@@ -9,7 +9,7 @@ use std::{
 type Receive = extern "C" fn(*mut c_void, *const f32, usize, *const u32, usize);
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn facet_step(
+unsafe extern "C" fn facet_load_mesh(
     path: *const c_char,
     context: *mut c_void,
     receive: Receive,
@@ -17,9 +17,7 @@ unsafe extern "C" fn facet_step(
     std::panic::catch_unwind(|| {
         // The extension supplies a NUL-terminated file system representation.
         let path = std::ffi::OsStr::from_bytes(unsafe { CStr::from_ptr(path) }.to_bytes());
-        let Ok(mesh) =
-            File::open(path).and_then(|file| crate::step::read(file, 0, &AtomicBool::new(false)))
-        else {
+        let Ok(mesh) = crate::mesh::Mesh::load(Path::new(path), 0, &AtomicBool::new(false)) else {
             return false;
         };
         let mut vertices = Vec::with_capacity(mesh.vertices.len() * 10);

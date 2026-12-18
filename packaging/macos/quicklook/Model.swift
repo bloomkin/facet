@@ -7,7 +7,7 @@ final class Model {
     init(url: URL) throws {
         let root = scene.rootNode
         let loaded = url.withUnsafeFileSystemRepresentation { path in
-            facet_step(path, Unmanaged.passUnretained(root).toOpaque()) {
+            facet_load_mesh(path, Unmanaged.passUnretained(root).toOpaque()) {
                 context, vertices, count, indices, length in
                 let data = Data(bytes: vertices!, count: count * 40)
                 func source(_ semantic: SCNGeometrySource.Semantic, _ offset: Int, _ size: Int) -> SCNGeometrySource {
@@ -15,8 +15,10 @@ final class Model {
                         usesFloatComponents: true, componentsPerVector: size, bytesPerComponent: 4,
                         dataOffset: offset, dataStride: 40)
                 }
-                let triangles = SCNGeometryElement(data: Data(bytes: indices!, count: length * 4),
-                    primitiveType: .triangles, primitiveCount: length / 3, bytesPerIndex: 4)
+                // STL vertices are already in triangle order. SceneKit uses implicit indices for nil.
+                let indexData = length == 0 ? nil : Data(bytes: indices!, count: length * 4)
+                let triangles = SCNGeometryElement(data: indexData, primitiveType: .triangles,
+                    primitiveCount: (length == 0 ? count : length) / 3, bytesPerIndex: 4)
                 let geometry = SCNGeometry(sources: [
                     source(.vertex, 0, 3), source(.normal, 12, 3), source(.color, 24, 4)
                 ], elements: [triangles])

@@ -474,6 +474,7 @@ dependencies = [
  "rayon",
  "rune",
  "rune-objc",
+ "sldw-core",
  "sldw-read",
  "tikv-jemalloc-sys",
 ]

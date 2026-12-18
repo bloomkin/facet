@@ -37,3 +37,25 @@ unsafe extern "C" fn facet_load_mesh(
     })
     .unwrap_or(false)
 }
+
+// SolidWorks saves a PNG independently of display geometry and referenced parts.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn facet_solidworks_preview(
+    path: *const c_char,
+    context: *mut c_void,
+    receive: extern "C" fn(*mut c_void, *const u8, usize),
+) -> bool {
+    std::panic::catch_unwind(|| {
+        let path = std::ffi::OsStr::from_bytes(unsafe { CStr::from_ptr(path) }.to_bytes());
+        let Ok(data) = std::fs::read(path) else {
+            return false;
+        };
+        let Ok(png) = sldw_core::Document::open(&data).and_then(|doc| doc.content("PreviewPNG"))
+        else {
+            return false;
+        };
+        receive(context, png.as_ptr(), png.len());
+        true
+    })
+    .unwrap_or(false)
+}

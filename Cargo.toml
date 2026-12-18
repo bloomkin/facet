@@ -9,6 +9,7 @@ bytemuck = { version = "1", features = ["derive"] }
 cadrum = { version = "=0.9.3", default-features = false }
 foldhash = "0.2"
 rayon = "1"
+sldw-core = { git = "https://github.com/timwedde/solidworks-dll", rev = "35f91266e08f7a5ad4fc280a2b3ba61813cb6e0a" }
 sldw-read = { git = "https://github.com/timwedde/solidworks-dll", rev = "35f91266e08f7a5ad4fc280a2b3ba61813cb6e0a" }
 glam = "0.34"
 memmap2 = "0.9"

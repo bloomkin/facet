@@ -28,7 +28,7 @@ mkdir -p target/thumbnails
 qlmanage -t -x -s 512 -o target/thumbnails path/to/model.step
 ```
 
-macOS may select its own STL provider. For SolidWorks, use a model with saved display geometry. Assemblies that require separate part files can open in Facet even when the sandboxed extension cannot read the parts.
+macOS may select its own STL provider. SolidWorks thumbnails use the embedded PreviewPNG image. To test independence from referenced parts, copy just the assembly to an empty folder. The Space preview still needs saved display geometry and can fail if the extension cannot read referenced parts.
 
 ## Configure GitHub Actions
 

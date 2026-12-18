@@ -207,13 +207,12 @@ impl Compositor<Viewer> for Renderer {
                 .edges
                 .draw(&mut pass, &scene.pipelines.lines, &doc.inspection);
         }
-        if let Some(i) = frame.rt.state.toolbar.preview()
-            && !doc.inspection.visible(i)
+        if let Some((range, style)) = frame.rt.state.toolbar.preview(doc)
             && let Some(indices) = &scene.triangles
         {
-            pass.set_pipeline(&scene.pipelines.ghost);
+            pass.set_pipeline(&scene.pipelines.preview);
             pass.set_index_buffer(indices.slice(..), gpu::IndexFormat::Uint32);
-            pass.draw_indexed(doc.mesh.components[i].indices.clone(), 0, 0..1);
+            pass.draw_indexed(range, 0, style..style + 1);
         }
         drop(pass);
         drop(bindings);

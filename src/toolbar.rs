@@ -26,11 +26,19 @@ pub struct State {
     // Snapshot the list while open so a restored row stays under the pointer.
     rows: std::collections::BTreeMap<usize, Option<std::time::Instant>>,
     hovered: Option<usize>,
+    pub tree_hover: Option<std::ops::Range<u32>>,
 }
 
 impl State {
-    pub fn preview(&self) -> Option<usize> {
-        self.hovered.filter(|_| self.panel == Some(Panel::Hidden))
+    pub fn preview(&self, doc: &crate::Document) -> Option<(std::ops::Range<u32>, u32)> {
+        match self.panel {
+            Some(Panel::Hidden) => self
+                .hovered
+                .filter(|&i| !doc.inspection.visible(i))
+                .map(|i| (doc.mesh.components[i].indices.clone(), 0)),
+            Some(Panel::Info) => self.tree_hover.clone().map(|range| (range, 1)),
+            _ => None,
+        }
     }
 
     pub fn expire(&mut self, now: std::time::Instant, tx: &mut Tx) -> bool {
@@ -146,6 +154,9 @@ impl Action {
             Self::Axes => viewer.display.axes = !viewer.display.axes,
             Self::Mode(mode) => viewer.display.mode = mode,
             Self::Panel(panel) => viewer.toolbar.panel = (open != Some(panel)).then_some(panel),
+        }
+        if open != viewer.toolbar.panel {
+            viewer.toolbar.tree_hover = None;
         }
         if viewer.toolbar.panel == Some(Panel::Hidden) {
             viewer.toolbar.hovered = None;

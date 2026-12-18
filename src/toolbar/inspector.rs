@@ -35,6 +35,21 @@ fn fields(t: &Theme, fields: &[(String, String)]) -> El {
     list
 }
 
+fn tree_row(indices: std::ops::Range<u32>) -> El {
+    row().on_hover_change(move |viewer: &mut Viewer, inside, tx| {
+        let toolbar = &mut viewer.toolbar;
+        if toolbar.panel != Some(super::Panel::Info) {
+            return;
+        }
+        if inside {
+            toolbar.tree_hover = Some(indices.clone());
+        } else if toolbar.tree_hover.as_ref() == Some(&indices) {
+            toolbar.tree_hover = None;
+        }
+        tx.instant();
+    })
+}
+
 pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
     let mesh = &doc.mesh;
     let parts = &mesh.components;
@@ -98,8 +113,16 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
                 let name = part.path[start..end].split('@').next().unwrap();
                 let key = prefix.to_owned();
                 let arrow = if collapsed { "▸" } else { "▾" };
+                // Assembly descendants occupy consecutive triangle ranges in file order.
+                let end_index = parts[i + 1..]
+                    .iter()
+                    .take_while(|p| p.path.starts_with(prefix))
+                    .last()
+                    .unwrap_or(part)
+                    .indices
+                    .end;
                 rows = rows.child(
-                    row()
+                    tree_row(part.indices.start..end_index)
                         .key(format!("group-{i}-{end}"))
                         .w_full()
                         .h(26.)
@@ -141,7 +164,7 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
             t.foreground
         };
         rows = rows.child(
-            row()
+            tree_row(part.indices.clone())
                 .key(format!("component-{i}"))
                 .w_full()
                 .h(26.)

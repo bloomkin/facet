@@ -97,6 +97,7 @@ impl Viewer {
                     ) {
                         self.toolbar.panel = None;
                     }
+                    self.toolbar.tree_hover = None;
                     doc.inspection = Default::default();
                     doc.mesh = mesh;
                     doc.revision += 1;

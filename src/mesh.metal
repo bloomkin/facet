@@ -34,7 +34,7 @@ struct Surface {
     float3 position;
     float3 normal;
     float3 color;
-    float selected;
+    float highlight;
 };
 
 Surface shaded(Vertex v, uint highlight, constant Uniforms& camera) {
@@ -79,7 +79,7 @@ fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& c
     float3 normal = normalize(surface.normal);
     float3 n = dot(normal, view) >= 0.0 ? normal : -normal;
     float3 albedo = camera.override_color ? float3(camera.model) : surface.color;
-    albedo = mix(albedo, float3(0.06, 0.53, 1.0), 0.72 * surface.selected);
+    albedo = mix(albedo, float3(0.06, 0.53, 1.0), 0.72 * surface.highlight);
     // Warm softbox above left, cooler fill from the right and a broad skylight.
     auto key = normalize(float3(-0.45, -0.65, 1.0));
     auto fill = normalize(float3(0.85, 0.65, 0.25));
@@ -91,18 +91,22 @@ fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& c
     return output_color(albedo * light + float3(shine + rim), camera.srgb);
 }
 
-// Cover two of Facet's four MSAA samples. Overlapping surfaces of the same
-// component cannot accumulate opacity. Reserve near depth for the preview so
-// the closest ghost surface is visible even inside a closed assembly.
-struct Ghost {
+// Reserve near depth so both previews reveal parts inside a closed assembly.
+// Tree hover covers all samples. Hidden-list ghosts cover two of four samples
+// so overlapping surfaces cannot accumulate opacity.
+struct Preview {
     float4 color [[color(0)]];
     uint mask [[sample_mask]];
     float depth [[depth(any)]];
 };
 
-fragment Ghost ghost_fragment(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+fragment Preview preview_fragment(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
     float3 view = normalize(float3(camera.view_origin) - camera.perspective * surface.position);
     float facing = abs(dot(normalize(surface.normal), view));
+    if (surface.highlight > 0.5) {
+        float3 amber = mix(float3(1.0, 0.78, 0.10), float3(1.0, 0.27, 0.015), facing);
+        return {output_color(amber, camera.srgb), 0xfu, surface.clip.z * 0.001};
+    }
     float3 tint = mix(float3(0.10, 0.83, 1.0), float3(0.015, 0.28, 0.95), facing);
     return {output_color(tint, camera.srgb), 0x5u, surface.clip.z * 0.001};
 }

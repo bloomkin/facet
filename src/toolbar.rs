@@ -90,10 +90,13 @@ impl Action {
             return false;
         };
         match self {
-            Self::Hide => doc.inspection.can_toggle_hidden(doc.mesh.components.len()),
+            Self::Hide => doc
+                .inspection
+                .visibility_action(doc.mesh.components.len())
+                .is_some(),
             Self::Isolate => {
                 doc.mesh.components.len() > 1
-                    && (doc.inspection.selected.is_some() || doc.inspection.isolated.is_some())
+                    && (!doc.inspection.selected.is_empty() || !doc.inspection.isolated.is_empty())
             }
             _ => true,
         }
@@ -120,7 +123,7 @@ impl Action {
                     .as_ref()
                     .unwrap()
                     .inspection
-                    .selected
+                    .single_selection()
                     .is_some()
                 {
                     Panel::Component
@@ -328,7 +331,7 @@ pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
         let (anchor, content) = match panel {
             Panel::Hidden => return overlay,
             Panel::Component => {
-                if let Some(i) = doc.inspection.selected {
+                if let Some(i) = doc.inspection.single_selection() {
                     overlay = overlay.child(inspector::component(
                         t,
                         viewer,

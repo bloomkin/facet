@@ -1,6 +1,6 @@
 use crate::mesh::Mesh;
 use glam::Vec3;
-use std::ops::Range;
+use std::{collections::BTreeSet, ops::Range};
 
 pub struct Component {
     pub name: String,
@@ -31,20 +31,47 @@ impl Component {
 
 #[derive(Default)]
 pub struct Inspection {
-    pub selected: Option<usize>,
-    hidden: std::collections::BTreeSet<usize>,
-    pub isolated: Option<usize>,
+    pub selected: BTreeSet<usize>,
+    hidden: BTreeSet<usize>,
+    pub isolated: BTreeSet<usize>,
     pub collapsed: std::collections::HashSet<String>,
 }
 
+#[derive(PartialEq)]
+pub enum VisibilityAction {
+    Hide,
+    Show,
+}
+
 impl Inspection {
+    pub fn select(&mut self, hit: Option<usize>, extend: bool) {
+        if !extend {
+            self.selected.clear();
+        }
+        if let Some(i) = hit
+            && !self.selected.insert(i)
+        {
+            self.selected.remove(&i);
+        }
+    }
+
+    pub fn single_selection(&self) -> Option<usize> {
+        self.selected
+            .first()
+            .copied()
+            .filter(|_| self.selected.len() == 1)
+    }
+
     pub fn visible(&self, index: usize) -> bool {
-        self.isolated
-            .map_or_else(|| !self.hidden.contains(&index), |only| only == index)
+        if self.isolated.is_empty() {
+            !self.hidden.contains(&index)
+        } else {
+            self.isolated.contains(&index)
+        }
     }
 
     pub fn filtered(&self) -> bool {
-        self.isolated.is_some() || !self.hidden.is_empty()
+        !self.isolated.is_empty() || !self.hidden.is_empty()
     }
 
     pub fn hidden(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
@@ -59,31 +86,40 @@ impl Inspection {
 
     pub fn show_all(&mut self) {
         self.hidden.clear();
-        self.isolated = None;
+        self.isolated.clear();
     }
 
     pub fn toggle_isolation(&mut self) {
-        self.isolated = self.selected.filter(|i| Some(*i) != self.isolated);
+        if self.isolated == self.selected {
+            self.isolated.clear();
+        } else {
+            self.isolated.clone_from(&self.selected);
+        }
     }
 
-    pub fn can_toggle_hidden(&self, count: usize) -> bool {
-        self.selected.is_some_and(|i| {
-            !self.visible(i) || self.hidden.len() + 1 < count || self.hidden.contains(&i)
-        })
+    // Mixed selections hide together, unless doing so would empty the view.
+    pub fn visibility_action(&self, count: usize) -> Option<VisibilityAction> {
+        if self.selected.is_empty() {
+            return None;
+        }
+        if self.selected.iter().any(|&i| self.visible(i))
+            && self.hidden.union(&self.selected).count() < count
+        {
+            Some(VisibilityAction::Hide)
+        } else if self.selected.iter().any(|&i| !self.visible(i)) {
+            Some(VisibilityAction::Show)
+        } else {
+            None
+        }
     }
 
     pub fn toggle_hidden(&mut self, count: usize) {
-        if !self.can_toggle_hidden(count) {
-            return;
+        match self.visibility_action(count) {
+            Some(VisibilityAction::Hide) => self.hidden.extend(&self.selected),
+            Some(VisibilityAction::Show) => self.hidden.retain(|i| !self.selected.contains(i)),
+            None => return,
         }
-        let i = self.selected.unwrap();
-        // Leave isolation before hiding its only visible part. Keep earlier hides.
-        if self.visible(i) {
-            self.hidden.insert(i);
-        } else {
-            self.hidden.remove(&i);
-        }
-        self.isolated = None;
+        self.isolated.clear();
     }
 
     pub fn fit_sphere(&self, mesh: &Mesh) -> (Vec3, f32) {
@@ -117,22 +153,30 @@ impl Inspection {
         &self,
         count: u32,
         range: impl Fn(usize) -> Range<u32>,
-        mut draw: impl FnMut(Range<u32>),
+        mut draw: impl FnMut(Range<u32>, Range<u32>),
     ) {
-        if let Some(i) = self.isolated {
-            draw(range(i));
+        // Metal's instance ID carries the highlight bit for each draw. Keep
+        // unselected geometry in contiguous runs and leave vertex data untouched.
+        if !self.isolated.is_empty() {
+            for &i in &self.isolated {
+                let highlight = u32::from(self.selected.contains(&i));
+                draw(range(i), highlight..highlight + 1);
+            }
             return;
         }
         let mut start = 0;
-        for &i in &self.hidden {
-            let skip = range(i);
-            if start < skip.start {
-                draw(start..skip.start);
+        for &i in self.hidden.union(&self.selected) {
+            let part = range(i);
+            if start < part.start {
+                draw(start..part.start, 0..1);
             }
-            start = skip.end;
+            start = part.end;
+            if !self.hidden.contains(&i) {
+                draw(part, 1..2);
+            }
         }
         if start < count {
-            draw(start..count);
+            draw(start..count, 0..1);
         }
     }
 }
@@ -169,7 +213,7 @@ fn drawing_picking_and_fit_use_the_same_visible_instances() {
     state.draw(
         12,
         |i| mesh.components[i].indices.clone(),
-        |range| draws.push(range),
+        |range, _| draws.push(range),
     );
     assert_eq!(draws, vec![3..9]);
     let hit = mesh.pick_visible(Vec3::Z * 2., -Vec3::Z, &state).unwrap();
@@ -177,7 +221,7 @@ fn drawing_picking_and_fit_use_the_same_visible_instances() {
     let (center, radius) = state.fit_sphere(&mesh);
     assert_eq!(center, Vec3::ZERO);
     assert!(radius < 1.);
-    state.isolated = Some(2);
+    state.isolated.insert(2);
     let (isolated, smaller) = state.fit_sphere(&mesh);
     assert!(smaller < radius);
     assert!(isolated.abs_diff_eq(hit.point, 1e-5));
@@ -188,7 +232,7 @@ fn drawing_picking_and_fit_use_the_same_visible_instances() {
 #[test]
 fn isolation_preserves_hides_and_never_leaves_an_empty_model() {
     let mut state = Inspection {
-        selected: Some(0),
+        selected: [0].into(),
         ..Default::default()
     };
     state.toggle_hidden(3);
@@ -196,7 +240,7 @@ fn isolation_preserves_hides_and_never_leaves_an_empty_model() {
     state.toggle_hidden(3);
     assert!(state.visible(0));
     state.toggle_hidden(3);
-    state.selected = Some(1);
+    state.select(Some(1), false);
     state.toggle_isolation();
     assert!(!state.visible(2));
     state.toggle_isolation();
@@ -204,9 +248,40 @@ fn isolation_preserves_hides_and_never_leaves_an_empty_model() {
     state.toggle_isolation();
     state.toggle_hidden(3);
     assert!(!state.visible(1) && state.visible(2));
-    state.selected = Some(2);
+    state.select(Some(2), false);
     state.toggle_hidden(3);
     assert!(state.visible(2));
     state.show_all();
+    assert!(!state.filtered());
+}
+
+#[test]
+fn shift_selection_and_isolation_keep_independent_groups() {
+    let mut state = Inspection::default();
+    state.select(Some(1), false);
+    state.select(Some(3), true);
+    state.select(Some(2), true);
+    state.select(Some(2), true);
+    let draws = |state: &Inspection| {
+        let mut result = Vec::new();
+        state.draw(
+            15,
+            |i| i as u32 * 3..i as u32 * 3 + 3,
+            |range, instances| result.push((range, instances.start)),
+        );
+        result
+    };
+    assert_eq!(
+        draws(&state),
+        [(0..3, 0), (3..6, 1), (6..9, 0), (9..12, 1), (12..15, 0)]
+    );
+    state.toggle_hidden(5);
+    assert_eq!(draws(&state), [(0..3, 0), (6..9, 0), (12..15, 0)]);
+    state.toggle_hidden(5);
+    state.toggle_isolation();
+    state.select(Some(1), false);
+    assert_eq!(draws(&state), [(3..6, 1), (9..12, 0)]);
+    state.select(Some(3), true);
+    state.toggle_isolation();
     assert!(!state.filtered());
 }

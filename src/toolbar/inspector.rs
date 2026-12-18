@@ -43,18 +43,28 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
         return information(t, mesh.info);
     }
     let mut buttons = row().w_full().center_y().gap(6.);
-    if let Some(i) = state.selected {
-        if state.can_toggle_hidden(parts.len()) {
+    if !state.selected.is_empty() {
+        if state.selected.len() > 1 {
+            buttons = buttons.child(caption(
+                format!("{} selected", state.selected.len()),
+                t.foreground,
+            ));
+        }
+        if let Some(visibility) = state.visibility_action(parts.len()) {
             buttons = buttons.child(action(
                 t,
-                if state.visible(i) { "Hide" } else { "Show" },
+                if visibility == crate::components::VisibilityAction::Hide {
+                    "Hide"
+                } else {
+                    "Show"
+                },
                 |d| d.inspection.toggle_hidden(d.mesh.components.len()),
             ));
         }
         if parts.len() > 1 {
             buttons = buttons.child(action(
                 t,
-                if state.isolated == Some(i) {
+                if state.isolated == state.selected {
                     "Exit"
                 } else {
                     "Isolate"
@@ -122,7 +132,7 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
         if hidden {
             continue;
         }
-        let selected = state.selected == Some(i);
+        let selected = state.selected.contains(&i);
         let fg = if !state.visible(i) {
             t.foreground.alpha(0.4)
         } else if selected {
@@ -149,7 +159,11 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
                 )
                 .on_press(move |s: &mut Viewer, tx: &mut Tx| {
                     tx.instant();
-                    s.document.as_mut().unwrap().inspection.selected = Some(i);
+                    s.document
+                        .as_mut()
+                        .unwrap()
+                        .inspection
+                        .select(Some(i), tx.mods().shift);
                     crate::macos::refresh(s);
                 }),
         );
@@ -217,10 +231,10 @@ pub fn visibility(t: &Theme, doc: &Document, toolbar: &super::State, height: f32
     let expanded = toolbar.panel == Some(super::Panel::Hidden);
     let state = &doc.inspection;
     let mut bar = row().center_y().gap(6.);
-    if state.isolated.is_some() {
+    if !state.isolated.is_empty() {
         bar = bar
             .child(caption("Isolated", t.foreground))
-            .child(action(t, "Exit", |d| d.inspection.isolated = None).help("Exit isolation (I)"));
+            .child(action(t, "Exit", |d| d.inspection.isolated.clear()).help("Exit isolation (I)"));
     } else {
         let arrow = if expanded { "▴" } else { "▾" };
         bar = bar.child(
@@ -254,7 +268,7 @@ pub fn visibility(t: &Theme, doc: &Document, toolbar: &super::State, height: f32
         .padding(6.)
         .gap(4.)
         .child(bar);
-    if expanded && state.isolated.is_none() {
+    if expanded && state.isolated.is_empty() {
         let mut rows = col().w_full();
         for &i in toolbar.rows.keys() {
             let part = &doc.mesh.components[i];

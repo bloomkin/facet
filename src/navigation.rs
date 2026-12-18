@@ -169,8 +169,9 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
                     let hit = Cursor { point, size }.hit(viewer);
                     let doc = viewer.document.as_mut().unwrap();
 
-                    doc.inspection.selected = hit.map(|h| doc.mesh.component_at(h.triangle));
-                    if let Some(i) = doc.inspection.selected {
+                    let component = hit.map(|h| doc.mesh.component_at(h.triangle));
+                    doc.inspection.select(component, drag.press_mods().shift);
+                    if let Some(i) = component {
                         let path = &doc.mesh.components[i].path;
                         doc.inspection
                             .collapsed

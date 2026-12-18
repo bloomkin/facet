@@ -89,7 +89,7 @@ impl Outlines {
             inspection.draw(
                 count,
                 |i| self.ranges[i].clone(),
-                |range| pass.draw_indexed(range, 0, 0..1),
+                |range, instances| pass.draw_indexed(range, 0, instances),
             );
         }
     }

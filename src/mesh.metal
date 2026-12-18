@@ -15,7 +15,6 @@ struct Uniforms {
     uint half_grid;
     packed_float3 background;
     uint wire;
-    uint2 selected;
 };
 
 float4 output_color(float3 rgb, uint srgb) {
@@ -38,16 +37,12 @@ struct Surface {
     float selected;
 };
 
-bool selected(uint id, constant Uniforms& camera) {
-    return id >= camera.selected.x && id < camera.selected.y;
+Surface shaded(Vertex v, uint highlight, constant Uniforms& camera) {
+    return {camera.view_projection * float4(v.position, 1.0), v.position, v.normal.xyz, v.color.xyz, float(highlight)};
 }
 
-Surface shaded(Vertex v, uint id, constant Uniforms& camera) {
-    return {camera.view_projection * float4(v.position, 1.0), v.position, v.normal.xyz, v.color.xyz, float(selected(id, camera))};
-}
-
-vertex Surface vertex_main(Vertex v [[stage_in]], uint id [[vertex_id]], constant Uniforms& camera [[buffer(0)]]) {
-    return shaded(v, id, camera);
+vertex Surface vertex_main(Vertex v [[stage_in]], uint highlight [[instance_id]], constant Uniforms& camera [[buffer(0)]]) {
+    return shaded(v, highlight, camera);
 }
 
 using Stream = texture2d<uint, access::read>;
@@ -75,8 +70,8 @@ Vertex unpack_vertex(Stream data, uint id) {
     return {as_type<float4>(head).xyz, normal, color};
 }
 
-vertex Surface shared_main(uint id [[vertex_id]], Stream data [[texture(0)]], constant Uniforms& camera [[buffer(0)]]) {
-    return shaded(unpack_vertex(data, id), id, camera);
+vertex Surface shared_main(uint id [[vertex_id]], uint highlight [[instance_id]], Stream data [[texture(0)]], constant Uniforms& camera [[buffer(0)]]) {
+    return shaded(unpack_vertex(data, id), highlight, camera);
 }
 
 fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
@@ -121,7 +116,7 @@ struct Point {
     float3 position [[attribute(0)]];
 };
 
-Line line_point(Point v, uint id, constant Uniforms& camera) {
+Line line_point(Point v, uint highlight, constant Uniforms& camera) {
     float4 clip = camera.view_projection * float4(v.position, 1.0);
     // Keep coplanar lines visible against their own surface.
     clip.z -= 0.000002 * clip.w;
@@ -130,15 +125,15 @@ Line line_point(Point v, uint id, constant Uniforms& camera) {
         float strength = clamp(0.55 + 0.6 * dot(v.position, float3(camera.back)), 0.12, 1.0);
         color = mix(float3(camera.background), color, strength);
     }
-    if (selected(id, camera)) color = float3(0.03, 0.4, 1.0);
+    if (highlight) color = float3(0.03, 0.4, 1.0);
     return {clip, color};
 }
 
-vertex Line edge_vertex(Point v [[stage_in]], uint id [[vertex_id]], constant Uniforms& camera [[buffer(0)]]) {
-    return line_point(v, id, camera);
+vertex Line edge_vertex(Point v [[stage_in]], uint highlight [[instance_id]], constant Uniforms& camera [[buffer(0)]]) {
+    return line_point(v, highlight, camera);
 }
 
-vertex Line shared_edge(uint id [[vertex_id]], Stream data [[texture(0)]], constant Uniforms& camera [[buffer(0)]]) {
+vertex Line shared_edge(uint id [[vertex_id]], uint highlight [[instance_id]], Stream data [[texture(0)]], constant Uniforms& camera [[buffer(0)]]) {
     // Only the first three words are needed for an outline or wireframe.
     uint word = id * 7u;
     uint4 a = texel(data, word / 4u);
@@ -150,7 +145,7 @@ vertex Line shared_edge(uint id [[vertex_id]], Stream data [[texture(0)]], const
         case 2: xyz = uint3(a.zw, b.x); break;
         default: xyz = uint3(a.w, b.xy); break;
     }
-    return line_point({as_type<float3>(xyz)}, id, camera);
+    return line_point({as_type<float3>(xyz)}, highlight, camera);
 }
 
 vertex Line guide_vertex(uint id [[vertex_id]], constant Uniforms& camera [[buffer(0)]]) {

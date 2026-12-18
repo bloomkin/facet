@@ -138,11 +138,6 @@ impl Compositor<Viewer> for Renderer {
             half_grid: 12,
             background,
             wire: wire as u32,
-            selected: doc.inspection.selected.map_or([0, 0], |i| {
-                let part = &mesh.components[i];
-                [part.vertices.start, part.vertices.end]
-            }),
-            padding: [0; 2],
         };
         frame.write_buffer(&scene.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let doc = frame.rt.state.document.as_ref().unwrap();
@@ -202,7 +197,7 @@ impl Compositor<Viewer> for Renderer {
             doc.inspection.draw(
                 vertex_count,
                 |i| doc.mesh.components[i].indices.clone(),
-                |range| pass.draw_indexed(range, 0, 0..1),
+                |range, instances| pass.draw_indexed(range, 0, instances),
             );
         } else {
             pass.draw(0..vertex_count, 0..1);
@@ -243,8 +238,6 @@ struct Uniforms {
     half_grid: u32,
     background: [f32; 3],
     wire: u32,
-    selected: [u32; 2],
-    padding: [u32; 2],
 }
 
 struct Targets {

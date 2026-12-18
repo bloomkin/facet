@@ -28,7 +28,9 @@ mkdir -p target/thumbnails
 qlmanage -t -x -s 512 -o target/thumbnails path/to/model.step
 ```
 
-macOS may select its own STL provider. SolidWorks thumbnails use the embedded PreviewPNG image. To test independence from referenced parts, copy just the assembly to an empty folder. The Space preview still needs saved display geometry and can fail if the extension cannot read referenced parts.
+macOS may select its own STL provider. SolidWorks thumbnails use the embedded PreviewPNG image. To test independence from referenced parts, copy just the assembly to an empty folder. The Space preview still needs saved display geometry.
+
+Only the interactive preview extension requests a read-only sandbox exception for `/` so assemblies can live anywhere. The SolidWorks reader restricts references to regular sibling `.sldprt` files. macOS privacy controls still apply in protected folders. To verify the exception, preview an assembly that requires external parts with those parts beside it.
 
 ## Configure GitHub Actions
 

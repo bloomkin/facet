@@ -48,5 +48,5 @@ for kind in Preview Thumbnail; do
 </plist>
 PLIST
     plutil -insert NSExtension.NSExtensionAttributes.QLSupportedContentTypes -json "$types" "$bundle/Contents/Info.plist"
-    codesign "$@" --entitlements "$src/sandbox.plist" "$bundle"
+    codesign "$@" --entitlements "$src/$kind.entitlements" "$bundle"
 done

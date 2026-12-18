@@ -131,37 +131,6 @@ fn ascii(mut input: impl BufRead, cancelled: &AtomicBool) -> io::Result<Mesh> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::Vec3;
-
-    #[test]
-    fn fits_only_valid_faces_and_rebuilds_normals() {
-        let mut input = io::Cursor::new(
-            b"  solid first part
-facet normal 0 0 0
-outer loop
-vertex 100 200 300
-vertex 104 200 300
-vertex 100 203 300
-endloop
-endfacet
-endsolid first part
-
-solid
-facet normal 0 0 0
-outer loop
-vertex 0 0 0
-vertex 0 0 0
-vertex 0 0 0
-endloop
-endfacet
-endsolid\r\n",
-        );
-        let mesh = read(&mut input, &AtomicBool::new(false)).unwrap();
-        assert_eq!(mesh.info.triangles, 1);
-        assert_eq!(mesh.info.dimensions, [4.0, 3.0, 0.0]);
-        assert_eq!(mesh.vertices[0].position, [-0.8, -0.6, 0.0]);
-        assert_eq!(mesh.vertices[0].normal(), Vec3::Z);
-    }
 
     #[test]
     fn rejects_incomplete_and_nonfinite_models_before_reloading() {

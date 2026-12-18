@@ -96,5 +96,24 @@ fn append(builder: &mut MeshBuilder, mesh: cadrum::Mesh) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests;
+#[test]
+fn tangent_normal_and_fit_stay_on_the_selected_sphere_instance() {
+    use cadrum::DVec3;
+    use glam::Vec3;
+    let sphere = Solid::sphere(1.);
+    let parts = [
+        sphere.shallow().translate(-DVec3::X * 2.),
+        sphere.translate(DVec3::X * 2.),
+    ];
+    let mut bytes = Vec::new();
+    Solid::write_step(&parts, &mut bytes, Default::default()).unwrap();
+    let mesh = read(bytes.as_slice(), 0, &AtomicBool::new(false)).unwrap();
+    assert!(mesh.vertices.len() < mesh.indices.len());
+    let hit = mesh.pick(Vec3::new(-0.5, 0., 2.), -Vec3::Z).unwrap();
+    assert!(hit.normal.x > 0.4 && hit.normal.z > 0.8);
+    let mut bounds = (f32::INFINITY, f32::NEG_INFINITY);
+    for p in mesh.face_points(hit) {
+        bounds = (bounds.0.min(p.x), bounds.1.max(p.x));
+    }
+    assert!(bounds.0 < -0.95 && bounds.1 > -0.4 && bounds.1 < -0.3);
+}

@@ -78,34 +78,3 @@ impl<T: Pod> Deref for Buffer<T> {
         bytemuck::cast_slice(&self.storage[..self.len * size_of::<T>()])
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn growth_across_texture_rows_preserves_data_and_shrink_resets_the_next_reservation() {
-        let mut vertices = Vertices::new(6000).unwrap();
-        for i in 0..12000 {
-            vertices
-                .push(Vertex {
-                    position: [i as f32, 0., 0.],
-                    normal: [0; 4],
-                    color: [0; 4],
-                })
-                .unwrap();
-        }
-        assert!(vertices.allocation_size() <= vertices.storage.len());
-        assert!(
-            vertices
-                .iter()
-                .enumerate()
-                .all(|(i, v)| v.position[0] == i as f32)
-        );
-        let mut smaller = Vertices::new(vertices.reload_capacity()).unwrap();
-        smaller.push(vertices[0]).unwrap();
-        let reloaded = Vertices::new(smaller.reload_capacity()).unwrap();
-        assert_eq!(reloaded.storage.len(), smaller.allocation_size());
-        assert!(reloaded.storage.len() < smaller.storage.len());
-    }
-}

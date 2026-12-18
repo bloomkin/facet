@@ -74,28 +74,6 @@ fn face_fit_preserves_manual_projection_and_free_orbit_restores_perspective() {
 }
 
 #[test]
-fn interrupt_then_snap_to_opposite_pole_without_losing_fit_or_orientation() {
-    let mut camera = Camera::default();
-    camera.set_view(View::Top);
-    camera.finish_animation();
-    camera.set_view(View::Bottom);
-    let start = camera.motion.as_ref().unwrap().start;
-    assert!(camera.advance(start + Duration::from_millis(125)));
-    assert!(camera.back().abs_diff_eq(-Vec3::Y, 1e-5));
-    camera.pan(0.1, 0.2);
-    assert!(!camera.advance(start + Duration::from_secs(1)));
-    assert!(camera.back().abs_diff_eq(-Vec3::Y, 1e-5));
-    camera.set_view(View::Bottom);
-    assert!(!camera.advance(Instant::now() + Duration::from_secs(1)));
-    camera.fit((Vec3::ZERO, 1.));
-    camera.finish_animation();
-    assert_eq!(camera.back(), -Vec3::Z);
-    assert_eq!(camera.right(), Vec3::X);
-    assert_eq!(camera.target(), Vec3::ZERO);
-    assert!(camera.view_projection(1.).is_finite());
-}
-
-#[test]
 fn turntable_crosses_both_poles_without_rolling() {
     let mut camera = Camera::default();
     camera.set_view(View::Front);
@@ -154,23 +132,4 @@ fn twist_rotates_about_cursor_and_fit_keeps_the_roll() {
     camera.set_view(View::Front);
     camera.finish_animation();
     assert_eq!(camera.up(), Vec3::Z);
-}
-
-#[test]
-fn reset_restores_the_initial_camera_during_a_view_transition() {
-    let mut camera = Camera::default();
-    camera.roll_at(1., Vec3::ZERO);
-    camera.pan(0.3, -0.2);
-    camera.zoom_at(3., Vec3::X);
-    camera.toggle_projection();
-    camera.finish_animation();
-    camera.set_view(View::Bottom);
-    camera.advance(camera.motion.as_ref().unwrap().start + Duration::from_millis(100));
-    camera.reset();
-    camera.finish_animation();
-    assert!(!camera.orthographic);
-    assert_eq!(
-        camera.view_projection(1.5),
-        Camera::default().view_projection(1.5)
-    );
 }

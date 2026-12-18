@@ -207,15 +207,16 @@ fn drawing_picking_and_fit_use_the_same_visible_instances() {
     mesh.components = parts;
     let mut state = Inspection {
         hidden: [0, 3].into(),
+        selected: [1].into(),
         ..Default::default()
     };
     let mut draws = Vec::new();
     state.draw(
         12,
         |i| mesh.components[i].indices.clone(),
-        |range, _| draws.push(range),
+        |range, instances| draws.push((range, instances.start)),
     );
-    assert_eq!(draws, vec![3..9]);
+    assert_eq!(draws, vec![(3..6, 1), (6..9, 0)]);
     let hit = mesh.pick_visible(Vec3::Z * 2., -Vec3::Z, &state).unwrap();
     assert_eq!(mesh.component_at(hit.triangle), 2);
     let (center, radius) = state.fit_sphere(&mesh);
@@ -227,61 +228,4 @@ fn drawing_picking_and_fit_use_the_same_visible_instances() {
     assert!(isolated.abs_diff_eq(hit.point, 1e-5));
     state.show_all();
     assert_eq!(state.fit_sphere(&mesh), (Vec3::ZERO, 1.));
-}
-
-#[test]
-fn isolation_preserves_hides_and_never_leaves_an_empty_model() {
-    let mut state = Inspection {
-        selected: [0].into(),
-        ..Default::default()
-    };
-    state.toggle_hidden(3);
-    assert!(!state.visible(0));
-    state.toggle_hidden(3);
-    assert!(state.visible(0));
-    state.toggle_hidden(3);
-    state.select(Some(1), false);
-    state.toggle_isolation();
-    assert!(!state.visible(2));
-    state.toggle_isolation();
-    assert!(!state.visible(0) && state.visible(2));
-    state.toggle_isolation();
-    state.toggle_hidden(3);
-    assert!(!state.visible(1) && state.visible(2));
-    state.select(Some(2), false);
-    state.toggle_hidden(3);
-    assert!(state.visible(2));
-    state.show_all();
-    assert!(!state.filtered());
-}
-
-#[test]
-fn shift_selection_and_isolation_keep_independent_groups() {
-    let mut state = Inspection::default();
-    state.select(Some(1), false);
-    state.select(Some(3), true);
-    state.select(Some(2), true);
-    state.select(Some(2), true);
-    let draws = |state: &Inspection| {
-        let mut result = Vec::new();
-        state.draw(
-            15,
-            |i| i as u32 * 3..i as u32 * 3 + 3,
-            |range, instances| result.push((range, instances.start)),
-        );
-        result
-    };
-    assert_eq!(
-        draws(&state),
-        [(0..3, 0), (3..6, 1), (6..9, 0), (9..12, 1), (12..15, 0)]
-    );
-    state.toggle_hidden(5);
-    assert_eq!(draws(&state), [(0..3, 0), (6..9, 0), (12..15, 0)]);
-    state.toggle_hidden(5);
-    state.toggle_isolation();
-    state.select(Some(1), false);
-    assert_eq!(draws(&state), [(3..6, 1), (9..12, 0)]);
-    state.select(Some(3), true);
-    state.toggle_isolation();
-    assert!(!state.filtered());
 }

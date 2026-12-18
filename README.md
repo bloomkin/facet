@@ -22,12 +22,12 @@ To open models from Terminal, choose **Facet → Install Command Line Tool…**.
 
 - **STL and STEP support** for binary and ASCII STL files, STEP solids and assemblies, including part positions and face colors.
 - **SolidWorks parts and assemblies** (`.sldprt`, `.sldasm`) use saved display geometry, colors and placements. Keep referenced parts beside the assembly. If a file has no saved geometry, open the parent assembly or export as STEP.
-- **SolidWorks inspection** lets you select a component in the model or the **I** panel. Expand subassemblies, hide or isolate parts, and choose **Show all** to restore them. Choose **Model** for saved document properties. Appearance labels can be generic defaults.
+- **SolidWorks inspection** lets you click a component to select it. Press **H** to hide or show it and **I** to toggle isolation. Click the hidden count to restore individual parts or **Show all** to restore everything. Expand subassemblies in the **Shift+I** panel. Choose **Model** for saved document properties. Appearance labels can be generic defaults.
 - **Separate windows** for each model. Press **⌘O** to open files or drop them onto a window or the Dock icon.
 - **Mouse and trackpad controls** to inspect a model. Right-drag or swipe with two fingers to orbit around the point under the cursor. Twist two fingers to roll around the same point. Hold **Shift** with either orbit gesture or middle-drag to pan. Pinch or use the wheel to zoom at the cursor.
 - **Face alignment** with **Space** over a face to frame it straight on. Orbit to return to the previous projection.
 - **Fit and reset** with **F** to fit the model at its current orientation or **R** to restore the initial angle, framing and perspective.
 - **Standard views** (**V**) with **⌘1–6** for Top, Bottom, Left, Right, Front and Back, in order. Move the pointer near the top-right corner to reveal the cube. Click a face or corner to snap to it, or drag to rotate. Standard views reset roll. Press **P** to switch between perspective and orthographic projection.
 - **Display controls** for solid (**1**), solid with edges (**2**), and wireframe (**3**). Toggle the grid with **G** and axes with **A**, or press **C** to open the palette and change model and background colors.
-- **Model information** shows dimensions and triangle count when you press **I**. STEP and SolidWorks dimensions are in millimeters. STL files have no built-in unit.
+- **Model information** shows dimensions and triangle count when you press **Shift+I**. STEP and SolidWorks dimensions are in millimeters. STL files have no built-in unit.
 - **Live reload** keeps your camera in place when you save a file. If a save fails to load, the last valid model stays visible.

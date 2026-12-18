@@ -1,5 +1,6 @@
 mod icons;
 mod inspector;
+pub use inspector::visibility;
 
 pub const BOTTOM_INSET: f32 = 64.0;
 
@@ -15,6 +16,7 @@ pub enum Panel {
     Views,
     Colors,
     Info,
+    Hidden,
 }
 
 #[derive(Default)]
@@ -34,6 +36,8 @@ pub fn dismiss(viewer: &mut Viewer) -> bool {
 pub enum Action {
     Fit,
     Reset,
+    Hide,
+    Isolate,
     Projection,
     Grid,
     Axes,
@@ -44,7 +48,7 @@ pub enum Action {
 impl Action {
     pub fn selected(self, viewer: &Viewer) -> bool {
         match self {
-            Self::Fit | Self::Reset => false,
+            Self::Fit | Self::Reset | Self::Hide | Self::Isolate => false,
             Self::Projection => viewer.camera.orthographic,
             Self::Mode(mode) => viewer.display.mode == mode,
             Self::Grid => viewer.display.grid,
@@ -53,9 +57,35 @@ impl Action {
         }
     }
 
+    pub fn enabled(self, viewer: &Viewer) -> bool {
+        let Some(doc) = &viewer.document else {
+            return false;
+        };
+        match self {
+            Self::Hide => doc.inspection.can_toggle_hidden(doc.mesh.components.len()),
+            Self::Isolate => {
+                doc.mesh.components.len() > 1
+                    && (doc.inspection.selected.is_some() || doc.inspection.isolated.is_some())
+            }
+            _ => true,
+        }
+    }
+
     pub fn apply(self, viewer: &mut Viewer) {
+        if !self.enabled(viewer) {
+            return;
+        }
         let open = viewer.toolbar.panel.take();
         match self {
+            Self::Hide | Self::Isolate => {
+                viewer.toolbar.panel = open.filter(|p| *p == Panel::Info);
+                let doc = viewer.document.as_mut().unwrap();
+                if matches!(self, Self::Hide) {
+                    doc.inspection.toggle_hidden(doc.mesh.components.len());
+                } else {
+                    doc.inspection.toggle_isolation();
+                }
+            }
             Self::Fit => viewer.camera.fit(),
             Self::Reset => viewer.camera.reset(),
             Self::Projection => viewer.camera.toggle_projection(),
@@ -79,14 +109,16 @@ pub const COMMANDS: &[(Action, &str, &str)] = &[
     (Action::Grid, "Show Grid", "g"),
     (Action::Axes, "Show Axes", "a"),
     (Action::Panel(Panel::Colors), "Colors", "c"),
-    (Action::Panel(Panel::Info), "Model Information", "i"),
+    (Action::Hide, "Hide or Show Selection", "h"),
+    (Action::Isolate, "Toggle Isolation", "i"),
+    (Action::Panel(Panel::Info), "Model Information", "shift+i"),
 ];
 
-pub fn key(viewer: &mut Viewer, key: &str) -> bool {
-    let Some((action, _, _)) = COMMANDS
-        .iter()
-        .find(|(_, _, shortcut)| key.eq_ignore_ascii_case(shortcut))
-    else {
+pub fn key(viewer: &mut Viewer, key: &str, shift: bool) -> bool {
+    let Some((action, _, _)) = COMMANDS.iter().find(|(_, _, shortcut)| {
+        let shifted = shortcut.strip_prefix("shift+");
+        shift == shifted.is_some() && key.eq_ignore_ascii_case(shifted.unwrap_or(shortcut))
+    }) else {
         return false;
     };
     action.apply(viewer);
@@ -218,7 +250,7 @@ pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
         (&icons::PALETTE, "Colors (C)", Action::Panel(Panel::Colors)),
         (
             &icons::INFO,
-            "Model information (I)",
+            "Model information (⇧I)",
             Action::Panel(Panel::Info),
         ),
     ] {
@@ -230,14 +262,13 @@ pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
         .h(46.0)
         .center()
         .child(t.panel(bar));
+    let doc = viewer.document.as_ref().unwrap();
     if let Some(panel) = panel {
         let (anchor, content) = match panel {
+            Panel::Hidden => return overlay,
             Panel::Views => (&icons::VIEWS, views_panel(t)),
             Panel::Colors => (&icons::PALETTE, colors(t, viewer)),
-            Panel::Info => (
-                &icons::INFO,
-                inspector::view(t, viewer.document.as_ref().unwrap(), height),
-            ),
+            Panel::Info => (&icons::INFO, inspector::view(t, doc, height)),
         };
         overlay = overlay.child(
             t.panel(content)

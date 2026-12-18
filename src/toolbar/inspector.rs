@@ -15,6 +15,10 @@ fn action(t: &Theme, title: &'static str, apply: impl Fn(&mut Document) + 'stati
         .on_press(move |s: &mut Viewer, tx: &mut Tx| {
             tx.instant();
             apply(s.document.as_mut().unwrap());
+            if s.toolbar.panel == Some(super::Panel::Hidden) {
+                s.toolbar.panel = None;
+            }
+            crate::macos::refresh(s);
         })
 }
 
@@ -41,21 +45,25 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
     let mut buttons = row().w_full().center_y().gap(6.);
     let details = if let Some(i) = state.selected {
         let part = &parts[i];
-        buttons = buttons
-            .child(action(t, "Model", |d| d.inspection.selected = None))
-            .child(action(
+        buttons = buttons.child(action(t, "Model", |d| d.inspection.selected = None));
+        if state.can_toggle_hidden(parts.len()) {
+            buttons = buttons.child(action(
                 t,
                 if state.visible(i) { "Hide" } else { "Show" },
-                move |d| {
-                    let hidden = &mut d.inspection.hidden;
-                    hidden.resize(d.mesh.components.len(), false);
-                    hidden[i] = !hidden[i];
+                |d| d.inspection.toggle_hidden(d.mesh.components.len()),
+            ));
+        }
+        if parts.len() > 1 {
+            buttons = buttons.child(action(
+                t,
+                if state.isolated == Some(i) {
+                    "Exit"
+                } else {
+                    "Isolate"
                 },
-            ))
-            .child(action(t, "Isolate", move |d| {
-                d.inspection.hidden = vec![true; d.mesh.components.len()];
-                d.inspection.hidden[i] = false;
-            }));
+                |d| d.inspection.toggle_isolation(),
+            ));
+        }
         col()
             .w_full()
             .gap(6.)
@@ -69,10 +77,10 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
             .child(information(t, mesh.info).w_full().padding(0.))
             .child(fields(t, &mesh.properties))
     };
-    if state.hidden.contains(&true) {
+    if state.filtered() {
         buttons = buttons
             .child(spacer())
-            .child(action(t, "Show all", |d| d.inspection.hidden.clear()));
+            .child(action(t, "Show all", |d| d.inspection.show_all()));
     }
     let mut rows = col().w_full();
     let indent = |path: &str| 6. + path.matches('/').count().min(6) as f32 * 12.;
@@ -150,6 +158,7 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
                     tx.instant();
                     s.document.as_mut().unwrap().inspection.selected = Some(i);
                     tx.scroll_to_instant("component-details", 0., 0.);
+                    crate::macos::refresh(s);
                 }),
         );
     }
@@ -170,4 +179,89 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
         .child(scroll("component-details", space * 0.43, details))
         .child(rune::el().w_full().h(1.).fill(t.foreground.alpha(0.14)))
         .child(scroll("component-list", space * 0.57, rows))
+}
+
+pub fn visibility(t: &Theme, doc: &Document, expanded: bool, height: f32) -> El {
+    let state = &doc.inspection;
+    let mut bar = row().center_y().gap(6.);
+    if state.isolated.is_some() {
+        bar = bar
+            .child(caption("Isolated", t.foreground))
+            .child(action(t, "Exit", |d| d.inspection.isolated = None).help("Exit isolation (I)"));
+    } else {
+        let arrow = if expanded { "▴" } else { "▾" };
+        bar = bar.child(
+            row()
+                .key("hidden-count")
+                .h(26.)
+                .center_y()
+                .px(5.)
+                .radius(6.)
+                .hover(t.foreground.alpha(0.09))
+                .child(caption(
+                    format!("{} hidden  {arrow}", state.hidden().len()),
+                    t.foreground,
+                ))
+                .on_press(|s: &mut Viewer, tx: &mut Tx| {
+                    tx.instant();
+                    super::Action::Panel(super::Panel::Hidden).apply(s);
+                }),
+        );
+    }
+    if state.hidden().len() > 0 {
+        bar = bar.child(action(t, "Show all", |d| d.inspection.show_all()));
+    }
+    let mut panel = col()
+        .absolute(14., 14.)
+        .key("visibility")
+        .padding(6.)
+        .gap(4.)
+        .child(bar);
+    if expanded && state.isolated.is_none() {
+        let mut rows = col().w_full();
+        for i in state.hidden() {
+            let part = &doc.mesh.components[i];
+            rows = rows.child(
+                row()
+                    .key(format!("restore-{i}"))
+                    .w_full()
+                    .h(28.)
+                    .center_y()
+                    .px(6.)
+                    .gap(8.)
+                    .radius(6.)
+                    .hover(t.foreground.alpha(0.09))
+                    .help(part.path.clone())
+                    .child(
+                        caption(&part.name, t.foreground)
+                            .max_lines(1)
+                            .truncate_fade()
+                            .shrink(),
+                    )
+                    .child(spacer())
+                    .child(caption("Show", t.accent))
+                    .on_press(move |s: &mut Viewer, tx: &mut Tx| {
+                        tx.instant();
+                        let state = &mut s.document.as_mut().unwrap().inspection;
+                        state.show(i);
+                        if !state.filtered() {
+                            s.toolbar.panel = None;
+                        }
+                        crate::macos::refresh(s);
+                    }),
+            );
+        }
+        let h = (28. * state.hidden().len() as f32)
+            .min(252.)
+            .min(height - 150.);
+        panel = panel.child(
+            col()
+                .w(260.)
+                .h(h)
+                .key("hidden-list")
+                .scroll(ScrollSpec::default())
+                .child(rows),
+        );
+    }
+    t.panel(panel)
 }

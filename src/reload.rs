@@ -91,6 +91,9 @@ impl Viewer {
                     // A covered window may not draw again for a while. Release the
                     // Metal texture holding the previous mesh's vertex pages now.
                     doc.bindings.take();
+                    if self.toolbar.panel == Some(crate::toolbar::Panel::Hidden) {
+                        self.toolbar.panel = None;
+                    }
                     doc.inspection = Default::default();
                     doc.mesh = mesh;
                     doc.revision += 1;

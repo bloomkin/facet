@@ -175,9 +175,6 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
                         doc.inspection
                             .collapsed
                             .retain(|group| !path.starts_with(group.as_str()));
-                        viewer.toolbar.panel = Some(toolbar::Panel::Info);
-                        tx.scroll_to_instant("component-details", 0., 0.);
-                        tx.scroll_into_view(format!("component-{i}"));
                     }
                     macos::refresh(viewer);
                 }

@@ -79,7 +79,7 @@ impl Mesh {
         let mut closest = None;
         self.bvh.ray_traverse(ray, &mut RayHit::none(), |ray, id| {
             let triangle = self.bvh.primitive_indices[id] as usize;
-            if !inspection.hidden.is_empty() && !inspection.visible(self.component_at(triangle)) {
+            if inspection.filtered() && !inspection.visible(self.component_at(triangle)) {
                 return f32::INFINITY;
             }
             let tri = triangle_indices(&self.indices, triangle).map(|i| self.vertices[i as usize]);

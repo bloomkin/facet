@@ -72,14 +72,22 @@ impl Viewer {
 fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
     let theme = toolbar::Theme::new(cx.system_dark());
     let root = el().w_full().h_full().on_drop_files(open_files);
-    if viewer.document.is_none() {
+    let Some(doc) = &viewer.document else {
         return match &viewer.source {
             Some(source) => root.child(loading(source, &theme)),
             None => root,
         };
+    };
+    let mut root = root.child(navigation::viewport(cx).child(cube::view(viewer, &theme)));
+    if doc.inspection.filtered() && viewer.toolbar.panel != Some(toolbar::Panel::Info) {
+        root = root.child(toolbar::visibility(
+            &theme,
+            doc,
+            viewer.toolbar.panel == Some(toolbar::Panel::Hidden),
+            cx.window_size().1,
+        ));
     }
-    root.child(navigation::viewport(cx).child(cube::view(viewer, &theme)))
-        .child(toolbar::view(viewer, cx, &theme))
+    root.child(toolbar::view(viewer, cx, &theme))
 }
 
 fn loading(source: &Reload, theme: &toolbar::Theme) -> El {
@@ -145,6 +153,18 @@ fn open_files(viewer: &mut Viewer, paths: &[PathBuf], tx: &mut Tx) {
     }
 }
 
+fn handle_key(viewer: &mut Viewer, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if viewer.document.is_none() || event.mods.cmd || event.mods.ctrl || event.mods.alt {
+        return false;
+    }
+    tx.instant();
+    match &event.key {
+        Key::Escape => toolbar::dismiss(viewer),
+        Key::Text(key) => toolbar::key(viewer, key, event.mods.shift),
+        _ => false,
+    }
+}
+
 fn viewer_app() -> App<Viewer> {
     let mut spec = AppSpec::without_init("Facet", (1024.0, 768.0), view);
     // Keep room for the compact toolbar and its tallest popover.
@@ -164,17 +184,7 @@ fn viewer_app() -> App<Viewer> {
         tx.instant();
         true
     });
-    spec.on_key = Some(|viewer, event, tx| {
-        if viewer.document.is_none() || event.mods.cmd || event.mods.ctrl || event.mods.alt {
-            return false;
-        }
-        tx.instant();
-        match &event.key {
-            Key::Escape => toolbar::dismiss(viewer),
-            Key::Text(key) => toolbar::key(viewer, key),
-            _ => false,
-        }
-    });
+    spec.on_key = Some(handle_key);
     App::new(spec)
         .on_key_capture(|viewer, event, tx| {
             if viewer.document.is_none()

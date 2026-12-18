@@ -18,6 +18,7 @@ pub(super) struct Outlines {
     job: Option<Job>,
     buffer: Option<wgpu::Buffer>,
     count: Option<u32>,
+    ranges: Vec<std::ops::Range<u32>>,
 }
 
 impl Outlines {
@@ -36,17 +37,33 @@ impl Outlines {
         if !visible || self.count.is_some() {
             return;
         }
-        let job = self
-            .job
-            .get_or_insert_with(|| build(mesh, frame.rt.state.handle.clone()));
-        let Some(result) = job.get() else { return };
-        let lines: &[u32] = match result {
-            Ok(lines) => lines,
-            Err(error) => {
-                eprintln!("facet: cannot build model edges: {error}");
-                &[]
+        let lines = if !mesh.outlines.is_empty() {
+            mesh.outlines.as_slice()
+        } else {
+            let job = self
+                .job
+                .get_or_insert_with(|| build(mesh, frame.rt.state.handle.clone()));
+            let Some(result) = job.get() else { return };
+            match result {
+                Ok(lines) => &lines[..],
+                Err(error) => {
+                    eprintln!("facet: cannot build model edges: {error}");
+                    &[]
+                }
             }
         };
+        // Both generators emit complete segments in component order.
+        let mut start = 0;
+        self.ranges = mesh
+            .components
+            .iter()
+            .map(|part| {
+                let end = lines.partition_point(|&v| v < part.vertices.end) as u32;
+                let range = start..end;
+                start = end;
+                range
+            })
+            .collect();
         self.count = Some(lines.len() as u32);
         let previous = self.buffer.take();
         self.buffer = (!lines.is_empty()).then(|| {
@@ -60,11 +77,20 @@ impl Outlines {
         self.job = None;
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
+        inspection: &crate::components::Inspection,
+    ) {
         if let (Some(buffer), Some(count)) = (&self.buffer, self.count) {
             pass.set_pipeline(pipeline);
             pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..count, 0, 0..1);
+            inspection.draw(
+                count,
+                |i| self.ranges[i].clone(),
+                |range| pass.draw_indexed(range, 0, 0..1),
+            );
         }
     }
 }

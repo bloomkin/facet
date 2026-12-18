@@ -22,6 +22,7 @@ To open models from Terminal, choose **Facet → Install Command Line Tool…**.
 
 - **STL and STEP support** for binary and ASCII STL files, STEP solids and assemblies, including part positions and face colors.
 - **SolidWorks parts and assemblies** (`.sldprt`, `.sldasm`) use saved display geometry, colors and placements. Keep referenced parts beside the assembly. If a file has no saved geometry, open the parent assembly or export as STEP.
+- **SolidWorks inspection** lets you select a component in the model or the **I** panel. Expand subassemblies, hide or isolate parts, and choose **Show all** to restore them. Choose **Model** for saved document properties. Appearance labels can be generic defaults.
 - **Separate windows** for each model. Press **⌘O** to open files or drop them onto a window or the Dock icon.
 - **Mouse and trackpad controls** to inspect a model. Right-drag or swipe with two fingers to orbit around the point under the cursor. Twist two fingers to roll around the same point. Hold **Shift** with either orbit gesture or middle-drag to pan. Pinch or use the wheel to zoom at the cursor.
 - **Face alignment** with **Space** over a face to frame it straight on. Orbit to return to the previous projection.

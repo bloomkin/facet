@@ -78,7 +78,7 @@ impl Viewer {
         }
     }
 
-    fn imported(&mut self, result: io::Result<Mesh>, tx: &mut Tx) {
+    fn imported(&mut self, result: io::Result<std::sync::Arc<Mesh>>, tx: &mut Tx) {
         let Some(source) = &mut self.source else {
             return;
         };
@@ -86,16 +86,17 @@ impl Viewer {
         match result {
             Ok(mesh) => {
                 source.error = None;
-                let mesh = std::sync::Arc::new(mesh);
                 tx.set_title(name);
                 if let Some(doc) = &mut self.document {
                     // A covered window may not draw again for a while. Release the
                     // Metal texture holding the previous mesh's vertex pages now.
                     doc.bindings.take();
+                    doc.inspection = Default::default();
                     doc.mesh = mesh;
                     doc.revision += 1;
                 } else {
                     self.document = Some(Document {
+                        inspection: Default::default(),
                         mesh,
                         revision: 0,
                         bindings: Default::default(),

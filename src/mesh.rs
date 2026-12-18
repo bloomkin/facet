@@ -45,10 +45,13 @@ pub enum Units {
 pub struct Hit {
     pub point: Vec3,
     pub normal: Vec3,
-    triangle: usize,
+    pub triangle: usize,
 }
 
 pub struct Mesh {
+    pub outlines: Vec<u32>,
+    pub components: Vec<crate::components::Component>,
+    pub properties: Vec<(String, String)>,
     pub vertices: Arc<Vertices>,
     pub indices: Arc<Indices>,
     pub info: MeshInfo,
@@ -74,6 +77,11 @@ pub fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
 }
 
 impl Mesh {
+    pub fn component_at(&self, triangle: usize) -> usize {
+        self.components
+            .partition_point(|part| part.indices.end as usize <= triangle * 3)
+    }
+
     pub fn vertex_capacity(&self) -> usize {
         self.vertices.reload_capacity()
     }
@@ -96,7 +104,7 @@ impl Mesh {
 }
 
 pub struct MeshBuilder {
-    vertices: Vertices,
+    pub(crate) vertices: Vertices,
     pub indices: Indices,
     origin: Option<DVec3>,
     min: DVec3,
@@ -202,6 +210,9 @@ impl MeshBuilder {
         };
         let bvh = picking::index(&vertices, &self.indices, triangles, cancelled)?;
         Ok(Mesh {
+            outlines: Vec::new(),
+            components: Vec::new(),
+            properties: Vec::new(),
             bvh,
             face_starts: self.face_starts,
             info: MeshInfo {

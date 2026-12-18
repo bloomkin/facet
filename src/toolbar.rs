@@ -1,4 +1,5 @@
 mod icons;
+mod inspector;
 
 pub const BOTTOM_INSET: f32 = 64.0;
 
@@ -235,7 +236,7 @@ pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
             Panel::Colors => (&icons::PALETTE, colors(t, viewer)),
             Panel::Info => (
                 &icons::INFO,
-                information(t, viewer.document.as_ref().unwrap().mesh.info),
+                inspector::view(t, viewer.document.as_ref().unwrap(), height),
             ),
         };
         overlay = overlay.child(

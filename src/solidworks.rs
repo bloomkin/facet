@@ -17,6 +17,7 @@ pub fn read(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::
         }
         fs::read(sibling).ok()
     });
+    let properties = sldw_read::properties::read(&data).unwrap_or_default();
     drop(data);
     check_cancelled(cancelled)?;
     let scene = scene.map_err(|error| match error {
@@ -35,14 +36,56 @@ pub fn read(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::
         ));
     }
     let mut builder = MeshBuilder::with_capacity(vertex_capacity)?;
+    let mut outlines = Vec::new();
+    let mut components = Vec::new();
+    let mut instance = None;
     for mesh in scene.meshes {
         check_cancelled(cancelled)?;
-        append(&mut builder, &mesh)?;
+        if instance != Some(mesh.instance) {
+            instance = Some(mesh.instance);
+            let mut details = mesh.props.clone();
+            let path = details
+                .iter()
+                .find(|(k, _)| k == "Component")
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            details.retain(|(k, _)| k != "Component");
+            let index = builder.indices.len() as u32;
+            let vertex = builder.vertices.len() as u32;
+            components.push(crate::components::Component {
+                name: mesh.name.clone(),
+                path,
+                details,
+                indices: index..index,
+                vertices: vertex..vertex,
+            });
+        }
+        append(&mut builder, &mesh, &mut outlines)?;
+        let part = components.last_mut().unwrap();
+        part.indices.end = builder.indices.len() as u32;
+        part.vertices.end = builder.vertices.len() as u32;
+        if let Some(material) = &mesh.material
+            && !part
+                .details
+                .iter()
+                .any(|(k, v)| k == "Appearance material" && v == material)
+        {
+            part.details
+                .push(("Appearance material".into(), material.clone()));
+        }
     }
-    builder.finish(Units::Millimeters, cancelled)
+    let mut model = builder.finish(Units::Millimeters, cancelled)?;
+    model.components = components;
+    model.properties = properties;
+    model.outlines = outlines;
+    Ok(model)
 }
 
-fn append(builder: &mut MeshBuilder, mesh: &sldw_read::model::Mesh) -> io::Result<()> {
+fn append(
+    builder: &mut MeshBuilder,
+    mesh: &sldw_read::model::Mesh,
+    outlines: &mut Vec<u32>,
+) -> io::Result<()> {
     // The reader stores row-major transforms in metres. Apply placement before
     // narrowing to GPU coordinates so small details survive large translations.
     let placement = DMat4::from_cols_array(&mesh.transform).transpose();
@@ -50,7 +93,11 @@ fn append(builder: &mut MeshBuilder, mesh: &sldw_read::model::Mesh) -> io::Resul
     let positions = mesh.positions.as_chunks::<3>().0;
     let normals = mesh.normals.as_chunks::<3>().0;
     let mut remap = vec![u32::MAX; positions.len()];
-    for &triangle in mesh.indices.as_chunks::<3>().0 {
+    let mut faces = mesh.face_starts.iter().copied().peekable();
+    for (index, &triangle) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+        if faces.next_if_eq(&index).is_some() {
+            builder.begin_face();
+        }
         let ids = triangle.map(|index| index as usize);
         let point =
             |i: usize| placement.transform_point3(DVec3::from(positions[i].map(f64::from))) * 1000.;
@@ -79,6 +126,12 @@ fn append(builder: &mut MeshBuilder, mesh: &sldw_read::model::Mesh) -> io::Resul
             builder.indices.push(id)?;
         }
     }
+    for &[a, b] in &mesh.edges {
+        let pair = [remap[a as usize], remap[b as usize]];
+        if !pair.contains(&u32::MAX) {
+            outlines.extend(pair);
+        }
+    }
     Ok(())
 }
 
@@ -91,15 +144,17 @@ fn places_and_picks_indexed_solidworks_faces_in_millimeters() {
         positions: vec![0., 0., 0., 1., 0., 0., 1., 2., 0., 0., 2., 0.],
         normals: [0., 0., 1.].repeat(4),
         indices: vec![0, 1, 2, 0, 2, 3],
+        // Adjacent coplanar faces must remain independently pickable.
+        face_starts: vec![0, 1],
         transform: [
             0., 0., 1., 0., 0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 0., 1.,
         ],
         color: [0.5, 0., 1.],
         ..Default::default()
     };
-    append(&mut builder, &part).unwrap();
+    append(&mut builder, &part, &mut Vec::new()).unwrap();
     part.transform[3] = 3.;
-    append(&mut builder, &part).unwrap();
+    append(&mut builder, &part, &mut Vec::new()).unwrap();
     let mesh = builder
         .finish(Units::Millimeters, &AtomicBool::new(false))
         .unwrap();
@@ -108,5 +163,5 @@ fn places_and_picks_indexed_solidworks_faces_in_millimeters() {
     let hit = mesh.pick(Vec3::new(2., 0.1, 0.), -Vec3::X).unwrap();
     assert!(hit.point.x > 0.);
     assert_eq!(hit.normal, Vec3::X);
-    assert_eq!(mesh.face_points(hit).count(), 6);
+    assert_eq!(mesh.face_points(hit).count(), 3);
 }

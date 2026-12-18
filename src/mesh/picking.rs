@@ -64,11 +64,24 @@ pub(super) fn index(
 }
 
 impl Mesh {
+    #[cfg(test)]
     pub fn pick(&self, origin: Vec3, direction: Vec3) -> Option<Hit> {
+        self.pick_visible(origin, direction, &Default::default())
+    }
+
+    pub fn pick_visible(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        inspection: &crate::components::Inspection,
+    ) -> Option<Hit> {
         let ray = Ray::new_inf(origin.into(), direction.into());
         let mut closest = None;
         self.bvh.ray_traverse(ray, &mut RayHit::none(), |ray, id| {
             let triangle = self.bvh.primitive_indices[id] as usize;
+            if !inspection.hidden.is_empty() && !inspection.visible(self.component_at(triangle)) {
+                return f32::INFINITY;
+            }
             let tri = triangle_indices(&self.indices, triangle).map(|i| self.vertices[i as usize]);
             // Two-sided Möller–Trumbore. Keep barycentrics for surface normals
             // and do the narrow phase in f64 so shared edges work at high zoom.

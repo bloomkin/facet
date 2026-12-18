@@ -1829,7 +1829,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 [[package]]
 name = "sldw-core"
 version = "0.1.0"
-source = "git+https://github.com/timwedde/solidworks-dll?rev=44f74a601cc5f158f525e7576938711434ef8493#44f74a601cc5f158f525e7576938711434ef8493"
+source = "git+https://github.com/timwedde/solidworks-dll?rev=35f91266e08f7a5ad4fc280a2b3ba61813cb6e0a#35f91266e08f7a5ad4fc280a2b3ba61813cb6e0a"
 dependencies = [
  "flate2",
 ]
@@ -1837,7 +1837,7 @@ dependencies = [
 [[package]]
 name = "sldw-read"
 version = "0.1.0"
-source = "git+https://github.com/timwedde/solidworks-dll?rev=44f74a601cc5f158f525e7576938711434ef8493#44f74a601cc5f158f525e7576938711434ef8493"
+source = "git+https://github.com/timwedde/solidworks-dll?rev=35f91266e08f7a5ad4fc280a2b3ba61813cb6e0a#35f91266e08f7a5ad4fc280a2b3ba61813cb6e0a"
 dependencies = [
  "roxmltree",
  "sldw-core",

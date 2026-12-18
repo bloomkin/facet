@@ -1,4 +1,5 @@
 mod camera;
+mod components;
 mod cube;
 mod macos;
 mod mesh;
@@ -53,6 +54,7 @@ struct Viewer {
 }
 
 struct Document {
+    inspection: components::Inspection,
     bindings: renderer::MeshBindings,
     mesh: std::sync::Arc<Mesh>,
     revision: u64,

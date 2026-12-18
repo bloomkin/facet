@@ -11,7 +11,8 @@ struct Cursor {
 impl Cursor {
     fn hit(self, viewer: &Viewer) -> Option<Hit> {
         let (origin, direction) = viewer.camera.ray(self.point, self.size);
-        viewer.document.as_ref()?.mesh.pick(origin, direction)
+        let doc = viewer.document.as_ref()?;
+        doc.mesh.pick_visible(origin, direction, &doc.inspection)
     }
 
     fn pivot(self, viewer: &Viewer, zoom: bool) -> Vec3 {
@@ -142,7 +143,11 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
             viewer.navigation.inside = inside;
             tx.live_only();
         })
-        .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
+        .pointer_buttons([
+            PointerButton::Primary,
+            PointerButton::Secondary,
+            PointerButton::Middle,
+        ])
         .on_drag(move |viewer: &mut Viewer, drag, tx| {
             let point = Vec2::new(drag.start_x, drag.start_y);
             if drag.cancelled() || cube::contains(point, window) {
@@ -152,6 +157,31 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
             tx.instant();
             if drag.phase == Phase::Down {
                 toolbar::dismiss(viewer);
+            }
+            if tx.button() == PointerButton::Primary {
+                if drag.phase == Phase::Up
+                    && drag.dx.hypot(drag.dy) < 4.
+                    && viewer
+                        .document
+                        .as_ref()
+                        .is_some_and(|doc| !doc.mesh.components.is_empty())
+                {
+                    let hit = Cursor { point, size }.hit(viewer);
+                    let doc = viewer.document.as_mut().unwrap();
+
+                    doc.inspection.selected = hit.map(|h| doc.mesh.component_at(h.triangle));
+                    if let Some(i) = doc.inspection.selected {
+                        let path = &doc.mesh.components[i].path;
+                        doc.inspection
+                            .collapsed
+                            .retain(|group| !path.starts_with(group.as_str()));
+                        viewer.toolbar.panel = Some(toolbar::Panel::Info);
+                        tx.scroll_to_instant("component-details", 0., 0.);
+                        tx.scroll_into_view(format!("component-{i}"));
+                    }
+                    macos::refresh(viewer);
+                }
+                return;
             }
             let pan = match tx.button() {
                 PointerButton::Secondary => drag.press_mods().shift,

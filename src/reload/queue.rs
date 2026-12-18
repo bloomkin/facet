@@ -26,7 +26,7 @@ pub(super) enum Command {
     Retry(usize),
     Close(usize),
     Changed(notify::Event),
-    Finished(usize, io::Result<Mesh>),
+    Finished(usize, io::Result<Arc<Mesh>>),
     Reclaim,
 }
 
@@ -65,7 +65,7 @@ impl Job {
             // An unhandled panic in detached Rayon work aborts the process.
             let result = std::panic::catch_unwind(|| Mesh::load(&path, capacity, &cancel))
                 .unwrap_or_else(|_| Err(io::Error::other("Model import panicked")));
-            send(Command::Finished(id, result));
+            send(Command::Finished(id, result.map(Arc::new)));
         });
     }
 }

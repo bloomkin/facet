@@ -81,6 +81,7 @@ if [[ "$sign_identity" != "-" ]]; then
     # Ad hoc signatures have no team ID for the hardened runtime's library validation.
     app_flags=("${sign_flags[@]}" --options runtime)
 fi
+bash packaging/macos/quicklook/build.sh "$app" "$version" "$profile" "${app_flags[@]}"
 for component in "$sparkle/Autoupdate" "$sparkle/Updater.app" "$framework" "$app"; do
     codesign "${app_flags[@]}" "$component"
 done

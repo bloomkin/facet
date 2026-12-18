@@ -17,6 +17,17 @@ Omit the model path to open the file picker. The package script uses the `releas
 
 Local builds have no update feed by default. To test updates, set both `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_KEY` when packaging and serve a test feed signed with the matching private key.
 
+## Test STEP Quick Look
+
+Build with `packaging/macos/package.sh` and open the packaged app once so macOS discovers the two extensions. A plain `cargo run` does not bundle them. Check which copy macOS registered with `pluginkit -mAvv -i io.github.timwedde.facet.Preview` and repeat with `Thumbnail` in place of `Preview`.
+
+In Finder, enable **Show icon preview** in icon view, select a STEP file, and press Space. Drag to orbit. For a separate thumbnail check, use a fresh copy of the file to avoid cached results.
+
+```sh
+mkdir -p target/thumbnails
+qlmanage -t -x -s 512 -o target/thumbnails path/to/model.step
+```
+
 ## Configure GitHub Actions
 
 Installed copies must be able to download the appcast, DMG, and any delta without signing in. The workflow uses this repository’s GitHub Releases and embeds the feed URL ending in `/releases/latest/download/appcast.xml`.

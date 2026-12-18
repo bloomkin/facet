@@ -25,7 +25,7 @@ fn padded_bytes<T>(elements: usize) -> usize {
 }
 
 impl<T: Pod> Buffer<T> {
-    pub(crate) fn new(capacity: usize) -> io::Result<Self> {
+    pub fn new(capacity: usize) -> io::Result<Self> {
         Ok(Self {
             marker: PhantomData,
             storage: MmapMut::map_anon(padded_bytes::<T>(capacity))?,
@@ -53,7 +53,7 @@ impl<T: Pod> Buffer<T> {
         size / size_of::<T>()
     }
 
-    pub(crate) fn push(&mut self, value: T) -> io::Result<()> {
+    pub fn push(&mut self, value: T) -> io::Result<()> {
         let start = self.len * size_of::<T>();
         let end = start + size_of::<T>();
         if end > self.storage.len() {

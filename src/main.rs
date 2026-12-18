@@ -1,16 +1,13 @@
 mod camera;
-mod components;
 mod cube;
 mod macos;
-mod mesh;
 mod navigation;
 mod reload;
 mod renderer;
-mod solidworks;
-mod step;
 mod toolbar;
 
 use camera::{Camera, View};
+use facet::{components, mesh};
 use mesh::Mesh;
 use reload::Reload;
 use renderer::Renderer;

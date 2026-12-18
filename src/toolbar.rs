@@ -133,7 +133,11 @@ impl Action {
                 let doc = viewer.document.as_ref().unwrap();
                 viewer.camera.fit(doc.inspection.fit_sphere(&doc.mesh));
             }
-            Self::Reset => viewer.camera.reset(),
+            Self::Reset => {
+                viewer.document.as_mut().unwrap().inspection = Default::default();
+                viewer.toolbar = State::default();
+                viewer.camera.reset();
+            }
             Self::Projection => viewer.camera.toggle_projection(),
             Self::Grid => viewer.display.grid = !viewer.display.grid,
             Self::Axes => viewer.display.axes = !viewer.display.axes,

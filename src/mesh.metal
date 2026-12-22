@@ -74,6 +74,20 @@ vertex Surface shared_main(uint id [[vertex_id]], uint highlight [[instance_id]]
     return shaded(unpack_vertex(data, id), highlight, camera);
 }
 
+fragment float4 profile_fragment(Surface v [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+    float3 color = v.color;
+    float3 luma = float3(0.213, 0.715, 0.072);
+    bool light = dot(float3(camera.background), luma) > 0.35;
+    float brightness = dot(color, luma);
+    if (light && brightness > 0.42) color *= 0.32 / brightness;
+    if (!light && brightness < 0.12) color = mix(color, float3(1), brightness == 0 ? 0.88 : 0.28);
+    if (camera.override_color) color = camera.model;
+    if (v.highlight == 1) color = float3(0.02, 0.36, 1);
+    if (v.highlight == 2) color = float3(1, 0.32, 0.015);
+    if (v.highlight == 3) color = mix(float3(camera.background), float3(0.05, 0.55, 1), 0.55);
+    return output_color(color, camera.srgb);
+}
+
 fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
     float3 view = normalize(float3(camera.view_origin) - camera.perspective * surface.position);
     float3 normal = normalize(surface.normal);

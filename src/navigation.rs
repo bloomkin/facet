@@ -15,6 +15,32 @@ impl Cursor {
         doc.mesh.pick_visible(origin, direction, &doc.inspection)
     }
 
+    fn layer(self, viewer: &Viewer) -> Option<usize> {
+        let doc = viewer.document.as_ref()?;
+        let plane = |p| viewer.camera.target_plane(p, self.size).truncate();
+        let point = plane(self.point);
+        let mut best = point.distance_squared(plane(self.point + Vec2::X * 5.));
+        let mut result = None;
+        for (i, part) in doc.mesh.components.iter().enumerate() {
+            if !doc.inspection.visible(i) {
+                continue;
+            }
+            let lines =
+                &doc.mesh.vertices[part.vertices.start as usize..part.vertices.end as usize];
+            for pair in lines.chunks_exact(2) {
+                let a = Vec3::from(pair[0].position).truncate();
+                let ab = Vec3::from(pair[1].position).truncate() - a;
+                let t = ((point - a).dot(ab) / ab.length_squared()).clamp(0., 1.);
+                let distance = point.distance_squared(a + ab * t);
+                if distance < best {
+                    best = distance;
+                    result = Some(i)
+                }
+            }
+        }
+        result
+    }
+
     fn pivot(self, viewer: &Viewer, zoom: bool) -> Vec3 {
         if let Some(hit) = self.hit(viewer) {
             hit.point
@@ -144,7 +170,7 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
                       phase,
                       motion: Motion| {
         let point = Vec2::new(x, y);
-        if cancelled || cube::contains(point, window) {
+        if cancelled || (!viewer.drawing() && cube::contains(point, window)) {
             viewer.navigation.pivots[kind as usize] = None;
             return false;
         }
@@ -166,7 +192,7 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
         ])
         .on_drag(move |viewer: &mut Viewer, drag, tx| {
             let point = Vec2::new(drag.start_x, drag.start_y);
-            if drag.cancelled() || cube::contains(point, window) {
+            if drag.cancelled() || (!viewer.drawing() && cube::contains(point, window)) {
                 viewer.navigation.pivots[Gesture::Drag as usize] = None;
                 return;
             }
@@ -182,10 +208,21 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
                         .as_ref()
                         .is_some_and(|doc| !doc.mesh.components.is_empty())
                 {
-                    let hit = Cursor { point, size }.hit(viewer);
+                    let cursor = Cursor { point, size };
+                    let component = if viewer.drawing() {
+                        cursor.layer(viewer)
+                    } else {
+                        cursor.hit(viewer).map(|h| {
+                            viewer
+                                .document
+                                .as_ref()
+                                .unwrap()
+                                .mesh
+                                .component_at(h.triangle)
+                        })
+                    };
                     let doc = viewer.document.as_mut().unwrap();
 
-                    let component = hit.map(|h| doc.mesh.component_at(h.triangle));
                     doc.inspection.select(component, drag.press_mods().shift);
                     if let Some(i) = component {
                         let path = &doc.mesh.components[i].path;
@@ -195,13 +232,16 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
                     }
                     macos::refresh(viewer);
                 }
-                return;
+                if !viewer.drawing() || drag.dx.hypot(drag.dy) < 4. {
+                    return;
+                }
             }
-            let pan = match tx.button() {
-                PointerButton::Secondary => drag.press_mods().shift,
-                PointerButton::Middle => true,
-                _ => return,
-            };
+            let pan = viewer.drawing()
+                || match tx.button() {
+                    PointerButton::Secondary => drag.press_mods().shift,
+                    PointerButton::Middle => true,
+                    _ => return,
+                };
             let travel = Vec2::new(drag.dx, drag.dy);
             let delta = (travel - Vec2::from(drag.data_xy())) / span;
             drag.set_data_xy(travel.to_array());
@@ -217,22 +257,25 @@ pub fn viewport(cx: &Cx<Viewer>) -> El {
             };
             motion.apply(viewer, Cursor { point, size }, phase, Gesture::Drag);
         })
-        .on_wheel(move |v, e, tx| {
+        .on_wheel(move |v: &mut Viewer, e, tx| {
             let d = Vec2::new(e.dx, e.dy) / span;
             let m = if !e.precise || e.mods.ctrl {
                 Motion::Zoom((e.ticks.unwrap_or(e.dy / 40.0) * 0.12).exp())
-            } else if e.mods.shift {
+            } else if v.drawing() || e.mods.shift {
                 Motion::Pan(d)
             } else {
                 Motion::Orbit(d)
             };
             apply(v, tx, Gesture::Wheel, (e.x, e.y), e.cancelled, e.phase, m)
         })
-        .on_rotate(move |v, e, tx| {
+        .on_rotate(move |v: &mut Viewer, e, tx| {
+            if v.drawing() {
+                return false;
+            }
             let m = Motion::Roll(e.degrees.to_radians());
             apply(v, tx, Gesture::Twist, (e.x, e.y), e.cancelled, e.phase, m)
         })
-        .on_magnify(move |v, e, tx| {
+        .on_magnify(move |v: &mut Viewer, e, tx| {
             let m = Motion::Zoom((1.0 + e.delta).max(f32::EPSILON));
             apply(v, tx, Gesture::Pinch, (e.x, e.y), e.cancelled, e.phase, m)
         })

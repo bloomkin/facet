@@ -32,6 +32,7 @@ impl Vertex {
 pub struct MeshInfo {
     pub dimensions: [f64; 3],
     pub triangles: usize,
+    pub segments: usize,
     pub units: Units,
 }
 
@@ -39,6 +40,7 @@ pub struct MeshInfo {
 pub enum Units {
     Unspecified,
     Millimeters,
+    Drawing(&'static str),
 }
 
 #[derive(Clone, Copy)]
@@ -94,10 +96,11 @@ impl Mesh {
                 crate::step::read(File::open(path)?, vertex_capacity, cancelled)
             }
             Some("sldprt" | "sldasm") => crate::solidworks::read(path, vertex_capacity, cancelled),
+            Some("dxf") => crate::drawing::read(path, vertex_capacity, cancelled),
             Some("stl") => stl::read(&mut File::open(path)?, cancelled),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Expected an STL, STEP, STP, SLDPRT or SLDASM file",
+                "Expected a DXF, STL, STEP, STP, SLDPRT or SLDASM file",
             )),
         }
     }
@@ -171,11 +174,24 @@ impl MeshBuilder {
     }
 
     pub fn finish(self, units: Units, cancelled: &AtomicBool) -> io::Result<Mesh> {
+        self.build(units, cancelled, false)
+    }
+
+    pub(crate) fn build(
+        self,
+        units: Units,
+        cancelled: &AtomicBool,
+        drawing: bool,
+    ) -> io::Result<Mesh> {
         let mut vertices = self.vertices;
         if vertices.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "No usable triangles",
+                if drawing {
+                    "No supported DXF profile geometry"
+                } else {
+                    "No usable triangles"
+                },
             ));
         }
         check_cancelled(cancelled)?;
@@ -203,12 +219,18 @@ impl MeshBuilder {
                 vertex.position = (offset(vertex) / radius).as_vec3().to_array();
             });
         check_cancelled(cancelled)?;
-        let triangles = if self.indices.is_empty() {
+        let triangles = if drawing {
+            0
+        } else if self.indices.is_empty() {
             vertices.len() / 3
         } else {
             self.indices.len() / 3
         };
-        let bvh = picking::index(&vertices, &self.indices, triangles, cancelled)?;
+        let bvh = if drawing {
+            Default::default()
+        } else {
+            picking::index(&vertices, &self.indices, triangles, cancelled)?
+        };
         Ok(Mesh {
             outlines: Vec::new(),
             components: Vec::new(),
@@ -218,6 +240,7 @@ impl MeshBuilder {
             info: MeshInfo {
                 dimensions: (self.max - self.min).to_array(),
                 triangles,
+                segments: if drawing { vertices.len() / 2 } else { 0 },
                 units,
             },
             min_z: ((self.min.z - center.z) / radius) as f32,

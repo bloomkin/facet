@@ -98,6 +98,9 @@ impl Action {
             return false;
         };
         match self {
+            Self::Panel(Panel::Views) | Self::Projection | Self::Mode(_) | Self::Axes => {
+                !viewer.drawing()
+            }
             Self::Hide => doc
                 .inspection
                 .visibility_action(doc.mesh.components.len())
@@ -147,7 +150,11 @@ impl Action {
             Self::Reset => {
                 viewer.document.as_mut().unwrap().inspection = Default::default();
                 viewer.toolbar = State::default();
-                viewer.camera.reset();
+                if viewer.drawing() {
+                    viewer.camera.fit((glam::Vec3::ZERO, 1.))
+                } else {
+                    viewer.camera.reset();
+                }
             }
             Self::Projection => viewer.camera.toggle_projection(),
             Self::Grid => viewer.display.grid = !viewer.display.grid,
@@ -307,16 +314,19 @@ pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
         .padding(6.0)
         .center_y()
         .gap(1.0)
-        .child(fit)
-        .child(views.child(icon(&icons::DOWN, 12.0).color(t.foreground)))
-        .child(projection)
-        .child(divider());
-    for (glyph, label, mode) in [
-        (&icons::SOLID, "Solid (1)", Mode::Solid),
-        (&icons::EDGES, "Solid with edges (2)", Mode::Edges),
-        (&icons::WIRE, "Wireframe (3)", Mode::Wireframe),
-    ] {
-        bar = bar.child(button(glyph, label, Action::Mode(mode)));
+        .child(fit);
+    if !viewer.drawing() {
+        bar = bar
+            .child(views.child(icon(&icons::DOWN, 12.0).color(t.foreground)))
+            .child(projection)
+            .child(divider());
+        for (glyph, label, mode) in [
+            (&icons::SOLID, "Solid (1)", Mode::Solid),
+            (&icons::EDGES, "Solid with edges (2)", Mode::Edges),
+            (&icons::WIRE, "Wireframe (3)", Mode::Wireframe),
+        ] {
+            bar = bar.child(button(glyph, label, Action::Mode(mode)));
+        }
     }
     bar = bar.child(divider());
     for (glyph, label, action) in [
@@ -329,7 +339,14 @@ pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
             Action::Panel(Panel::Info),
         ),
     ] {
-        bar = bar.child(button(glyph, label, action));
+        if action.enabled(viewer) {
+            let label = if viewer.drawing() && matches!(action, Action::Panel(Panel::Info)) {
+                "Layers and dimensions (⇧I)"
+            } else {
+                label
+            };
+            bar = bar.child(button(glyph, label, action));
+        }
     }
     let mut overlay = row()
         .absolute(0.0, height - BOTTOM_INSET)
@@ -472,15 +489,18 @@ fn colors(t: &Theme, viewer: &Viewer) -> El {
 fn information(t: &Theme, info: MeshInfo) -> El {
     let mut panel = col().w(220.0).padding(15.0).gap(8.0);
     let unit = match info.units {
+        Units::Drawing(unit) => unit,
         Units::Millimeters => " mm",
         Units::Unspecified => " units",
     };
-    let mut count = info.triangles.to_string();
+    let drawing = info.segments > 0;
+    let mut count = (info.triangles + info.segments).to_string();
     for i in (1..count.len()).rev().skip(2).step_by(3) {
         count.insert(i, ',');
     }
     for (name, value) in ["X", "Y", "Z"]
         .into_iter()
+        .take(if drawing { 2 } else { 3 })
         .zip(info.dimensions)
         .map(|(axis, n)| {
             if n > 0.0 && n < 0.001 || n >= 1e9 {
@@ -490,7 +510,7 @@ fn information(t: &Theme, info: MeshInfo) -> El {
             let number = rounded.trim_end_matches('0').trim_end_matches('.');
             (axis, format!("{number}{unit}"))
         })
-        .chain([("Triangles", count)])
+        .chain([(if drawing { "Segments" } else { "Triangles" }, count)])
     {
         panel = panel.child(
             row()

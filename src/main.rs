@@ -58,6 +58,12 @@ struct Document {
 }
 
 impl Viewer {
+    fn drawing(&self) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|doc| doc.mesh.info.segments > 0)
+    }
+
     fn select_view(&mut self, view: View, tx: &mut Tx) {
         tx.instant();
         self.camera.set_view(view);
@@ -75,7 +81,12 @@ fn view(viewer: &Viewer, cx: &mut Cx<Viewer>) -> El {
             None => root,
         };
     };
-    let mut root = root.child(navigation::viewport(cx).child(cube::view(viewer, &theme)));
+    let viewport = navigation::viewport(cx);
+    let mut root = root.child(if viewer.drawing() {
+        viewport
+    } else {
+        viewport.child(cube::view(viewer, &theme))
+    });
     if (doc.inspection.filtered() || viewer.toolbar.panel == Some(toolbar::Panel::Hidden))
         && viewer.toolbar.panel != Some(toolbar::Panel::Info)
     {

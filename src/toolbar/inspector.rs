@@ -98,7 +98,18 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
             ));
         }
     } else {
-        buttons = buttons.child(caption(format!("{} components", parts.len()), t.foreground));
+        buttons = buttons.child(caption(
+            format!(
+                "{} {}",
+                parts.len(),
+                if mesh.info.segments > 0 {
+                    "layers"
+                } else {
+                    "components"
+                }
+            ),
+            t.foreground,
+        ));
     }
     let details = col()
         .w_full()

@@ -141,6 +141,7 @@ impl Compositor<Viewer> for Renderer {
         };
         frame.write_buffer(&scene.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let doc = frame.rt.state.document.as_ref().unwrap();
+        let mesh = &doc.mesh;
         let [r, g, b] = if frame.format.is_srgb() {
             background
         } else {
@@ -187,32 +188,45 @@ impl Compositor<Viewer> for Renderer {
         if let Some(vertices) = &scene.native_vertices {
             pass.set_vertex_buffer(0, vertices.slice(..));
         }
-        pass.set_pipeline(if wire {
-            &scene.pipelines.wire
-        } else {
-            &scene.pipelines.solid
-        });
-        if let Some(indices) = &scene.triangles {
-            pass.set_index_buffer(indices.slice(..), gpu::IndexFormat::Uint32);
+        if mesh.info.segments > 0 {
+            pass.set_pipeline(&scene.pipelines.profile);
             doc.inspection.draw(
-                vertex_count,
-                |i| doc.mesh.components[i].indices.clone(),
-                |range, instances| pass.draw_indexed(range, 0, instances),
+                mesh.vertices.len() as u32,
+                |i| mesh.components[i].vertices.clone(),
+                |range, instances| pass.draw(range, instances),
             );
+            if let Some((range, style)) = frame.rt.state.toolbar.preview(doc) {
+                let highlight = 3 - style;
+                pass.draw(range, highlight..highlight + 1);
+            }
         } else {
-            pass.draw(0..vertex_count, 0..1);
-        }
-        if display.mode == Mode::Edges {
-            scene
-                .edges
-                .draw(&mut pass, &scene.pipelines.lines, &doc.inspection);
-        }
-        if let Some((range, style)) = frame.rt.state.toolbar.preview(doc)
-            && let Some(indices) = &scene.triangles
-        {
-            pass.set_pipeline(&scene.pipelines.preview);
-            pass.set_index_buffer(indices.slice(..), gpu::IndexFormat::Uint32);
-            pass.draw_indexed(range, 0, style..style + 1);
+            pass.set_pipeline(if wire {
+                &scene.pipelines.wire
+            } else {
+                &scene.pipelines.solid
+            });
+            if let Some(indices) = &scene.triangles {
+                pass.set_index_buffer(indices.slice(..), gpu::IndexFormat::Uint32);
+                doc.inspection.draw(
+                    vertex_count,
+                    |i| doc.mesh.components[i].indices.clone(),
+                    |range, instances| pass.draw_indexed(range, 0, instances),
+                );
+            } else {
+                pass.draw(0..vertex_count, 0..1);
+            }
+            if display.mode == Mode::Edges {
+                scene
+                    .edges
+                    .draw(&mut pass, &scene.pipelines.lines, &doc.inspection);
+            }
+            if let Some((range, style)) = frame.rt.state.toolbar.preview(doc)
+                && let Some(indices) = &scene.triangles
+            {
+                pass.set_pipeline(&scene.pipelines.preview);
+                pass.set_index_buffer(indices.slice(..), gpu::IndexFormat::Uint32);
+                pass.draw_indexed(range, 0, style..style + 1);
+            }
         }
         drop(pass);
         drop(bindings);

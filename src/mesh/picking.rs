@@ -75,6 +75,9 @@ impl Mesh {
         direction: Vec3,
         inspection: &crate::components::Inspection,
     ) -> Option<Hit> {
+        if self.info.segments > 0 {
+            return None;
+        }
         let ray = Ray::new_inf(origin.into(), direction.into());
         let mut closest = None;
         self.bvh.ray_traverse(ray, &mut RayHit::none(), |ray, id| {

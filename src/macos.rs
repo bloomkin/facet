@@ -52,8 +52,10 @@ pub fn configure(mut app: App<Viewer>, viewer: &Viewer) -> App<Viewer> {
 }
 
 pub fn choose_files(tx: &mut Tx) {
-    let options = FileDialogOptions::default()
-        .filter("3D Models", &["stl", "step", "stp", "sldprt", "sldasm"]);
+    let options = FileDialogOptions::default().filter(
+        "CAD Files",
+        &["dxf", "stl", "step", "stp", "sldprt", "sldasm"],
+    );
     tx.open_files(options, |viewer, result, tx| {
         let paths = result.unwrap_or_else(|error| {
             alert("Couldn’t open the file picker", &error.to_string());
@@ -101,6 +103,14 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
     let mut items = Vec::new();
     let enabled = viewer.document.is_some();
     for &(action, label, key) in toolbar::COMMANDS {
+        if viewer.drawing()
+            && matches!(
+                action,
+                Action::Projection | Action::Mode(_) | Action::Panel(Panel::Views) | Action::Axes
+            )
+        {
+            continue;
+        }
         if matches!(
             action,
             Action::Projection
@@ -123,7 +133,7 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
             _ => item.checked(action.selected(viewer)),
         });
         match action {
-            Action::Fit => items.push(
+            Action::Fit if !viewer.drawing() => items.push(
                 MenuItem::new("Zoom to Face", |viewer, tx| {
                     if crate::navigation::align(viewer, true) {
                         tx.instant();

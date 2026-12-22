@@ -102,6 +102,11 @@ impl Viewer {
                     doc.mesh = mesh;
                     doc.revision += 1;
                 } else {
+                    if mesh.info.segments > 0 {
+                        self.camera.set_view(crate::View::Top);
+                        self.camera.toggle_projection();
+                        self.camera.finish_animation();
+                    }
                     self.document = Some(Document {
                         inspection: Default::default(),
                         mesh,

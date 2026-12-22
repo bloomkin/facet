@@ -125,9 +125,14 @@ fn view_menu(viewer: &Viewer) -> Vec<MenuItem<Viewer>> {
             action.apply(s);
         })
         .menu("View")
-        .enabled(action.enabled(viewer))
-        .key_equivalent(key.parse().unwrap())
-        .keys_first();
+        .enabled(action.enabled(viewer));
+        let item = match action {
+            Action::Isolate if viewer.nothing_selected() => item,
+            Action::Inspect if viewer.nothing_selected() => {
+                item.key_equivalent("i".parse().unwrap()).keys_first()
+            }
+            _ => item.key_equivalent(key.parse().unwrap()).keys_first(),
+        };
         items.push(match action {
             Action::Fit | Action::Reset | Action::Hide | Action::Isolate => item,
             _ => item.checked(action.selected(viewer)),

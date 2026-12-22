@@ -268,9 +268,15 @@ pub fn visibility(t: &Theme, doc: &Document, toolbar: &super::State, height: f32
     let state = &doc.inspection;
     let mut bar = row().center_y().gap(6.);
     if !state.isolated.is_empty() {
-        bar = bar
-            .child(caption("Isolated", t.foreground))
-            .child(action(t, "Exit", |d| d.inspection.isolated.clear()).help("Exit isolation (I)"));
+        bar = bar.child(caption("Isolated", t.foreground)).child(
+            action(t, "Exit", |d| d.inspection.isolated.clear()).help(
+                if state.selected.is_empty() {
+                    "Exit isolation"
+                } else {
+                    "Exit isolation (I)"
+                },
+            ),
+        );
     } else {
         let arrow = if expanded { "▴" } else { "▾" };
         bar = bar.child(

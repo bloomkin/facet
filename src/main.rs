@@ -59,6 +59,12 @@ struct Document {
 }
 
 impl Viewer {
+    fn nothing_selected(&self) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|doc| doc.inspection.selected.is_empty())
+    }
+
     fn drawing(&self) -> bool {
         self.document
             .as_ref()

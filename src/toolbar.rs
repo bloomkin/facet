@@ -201,7 +201,11 @@ pub fn key(viewer: &mut Viewer, key: &str, shift: bool) -> bool {
     }) else {
         return false;
     };
-    action.apply(viewer);
+    if matches!(action, Action::Isolate) && viewer.nothing_selected() {
+        Action::Inspect.apply(viewer);
+    } else {
+        action.apply(viewer);
+    }
     true
 }
 

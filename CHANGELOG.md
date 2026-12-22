@@ -4,9 +4,13 @@
 
 ### Added
 
-- Open ASCII and binary DXF profiles in a flat view. Select a layer by clicking a line, inspect its dimensions, and hide or isolate layers.
+- Open ASCII and binary DXF profiles in a flat view. Check drawing dimensions, click a line to select its layer, and hide or isolate layers.
 - Preview DXF files in Quick Look and see thumbnails in Finder.
 - Press I with nothing selected to open model information.
+
+### Fixed
+
+- The information popup for a selected layer or component now stays inside the window.
 
 ## 0.1.3 — 2026-12-18
 

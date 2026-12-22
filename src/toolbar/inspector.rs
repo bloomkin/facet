@@ -241,14 +241,24 @@ pub(super) fn component(t: &Theme, viewer: &Viewer, i: usize, width: f32, height
             }
         }
     }
-    let rect = [min.x, min.y, max.x - min.x, max.y - min.y];
+    const PANEL_WIDTH: f32 = 260.;
+    const GAP: f32 = 12.;
+    // If neither side fits, overlap the selection on the side with more room.
+    let right = width - max.x;
+    let x = if right >= PANEL_WIDTH + 2. * GAP || right >= min.x {
+        max.x + GAP
+    } else {
+        min.x - GAP - PANEL_WIDTH
+    };
+    let x = x.clamp(GAP, width - PANEL_WIDTH - GAP);
+    let rect = [x, min.y, 0., max.y - min.y];
     let content = col()
         .w_full()
         .gap(9.)
         .child(caption(&part.name, t.accent).wrap_anywhere())
         .child(fields(t, &part.details));
     t.panel(
-        col().w(260.).padding(12.).child(
+        col().w(PANEL_WIDTH).padding(12.).child(
             col()
                 .key("component-details")
                 .w_full()
@@ -258,9 +268,9 @@ pub(super) fn component(t: &Theme, viewer: &Viewer, i: usize, width: f32, height
         ),
     )
     .key("component-panel")
-    .anchored_rect(rect, rune::Side::Right, rune::Align::Center, 12.)
+    .anchored_rect(rect, rune::Side::Right, rune::Align::Center, 0.)
     .anchored_in("viewport")
-    .anchored_margin(12.)
+    .anchored_margin(GAP)
 }
 
 pub fn visibility(t: &Theme, doc: &Document, toolbar: &super::State, height: f32) -> El {

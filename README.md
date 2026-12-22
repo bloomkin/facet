@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  A lightweight STL, STEP and SolidWorks viewer for macOS.
+  A lightweight DXF, STL, STEP and SolidWorks viewer for macOS.
 </p>
 
 ## Install
@@ -20,6 +20,8 @@ To open models from Terminal, choose **Facet → Install Command Line Tool…**.
 
 ## Features
 
+- **DXF profiles** open in a flat top view. Drag or swipe to pan and pinch or scroll to zoom. Click a line to select its layer, or open **Layers** for dimensions, visibility and isolation. Finder supports thumbnails and interactive Quick Look previews.
+- **DXF coverage** includes ASCII and binary model-space lines, polylines with curved edges, circles, arcs, ellipses, control-point splines and nested blocks. Facet displays centerlines and outlines. Text, dimensions, hatch fills, paper layouts and 3D solids are outside the profile view. Convert lettering to outlines to see engraving paths.
 - **STL and STEP support** for binary and ASCII STL files, STEP solids and assemblies, including part positions and face colors.
 - **SolidWorks parts and assemblies** (`.sldprt`, `.sldasm`) use saved display geometry, colors and placements. Keep referenced parts beside the assembly. If a file has no saved geometry, open the parent assembly or export as STEP.
 - **SolidWorks inspection** lets you click a component to select it. **Shift-click** in the model or component tree to add or remove parts. Press **H** to hide or show the selection and **I** to toggle isolation. Hover in the component tree to highlight a part or subassembly in amber. Click the hidden count and hover over a part for a translucent blue preview. Click to restore it or click again before the row clears to hide it again. **Show all** restores everything. Appearance labels can be generic defaults.

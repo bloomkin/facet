@@ -5,7 +5,7 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-// SceneKit copies both buffers during the callback. No Rust allocations cross the ABI.
+// Swift reads both buffers during the callback. No Rust allocations cross the ABI.
 type Receive = extern "C" fn(*mut c_void, *const f32, usize, *const u32, usize);
 
 #[unsafe(no_mangle)]
@@ -21,15 +21,27 @@ unsafe extern "C" fn facet_load_mesh(
             return false;
         };
         let mut vertices = Vec::with_capacity(mesh.vertices.len() * 10);
-        for vertex in mesh.vertices.iter() {
+        let visible = crate::components::Inspection::initial(&mesh);
+        let mut append = |vertex: &crate::mesh::Vertex| {
             vertices.extend(vertex.position);
             vertices.extend(vertex.normal().to_array());
             vertices.extend(vertex.color.map(|v| f32::from(v) / 65535.));
+        };
+        if mesh.info.segments > 0 {
+            for (i, layer) in mesh.components.iter().enumerate() {
+                if visible.visible(i) {
+                    mesh.vertices[layer.vertices.start as usize..layer.vertices.end as usize]
+                        .iter()
+                        .for_each(&mut append);
+                }
+            }
+        } else {
+            mesh.vertices.iter().for_each(append);
         }
         receive(
             context,
             vertices.as_ptr(),
-            mesh.vertices.len(),
+            vertices.len() / 10,
             mesh.indices.as_ptr(),
             mesh.indices.len(),
         );

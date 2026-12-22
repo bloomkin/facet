@@ -217,6 +217,19 @@ fn convert(drawing: &Drawing, capacity: usize, cancelled: &AtomicBool) -> io::Re
     for part in &mut parts {
         part.update_bounds(&mesh)
     }
+    let off: std::collections::HashSet<_> = drawing
+        .layers()
+        .filter(|l| !l.is_layer_on)
+        .map(|l| l.name.as_str())
+        .collect();
+    mesh.hidden_layers = parts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| off.contains(p.name.as_str()).then_some(i))
+        .collect();
+    if mesh.hidden_layers.len() == parts.len() {
+        mesh.hidden_layers.clear();
+    }
     mesh.components = parts;
     if profiles.skipped > 0 {
         mesh.properties
@@ -290,6 +303,10 @@ impl Pen<'_> {
         Ok(())
     }
 
+    fn quad(&mut self, a: &Point, b: &Point, c: &Point, d: &Point) -> io::Result<()> {
+        self.poly([a, b, c, d].into_iter().map(|p| (xy(p), 0.)), true)
+    }
+
     fn draw(&mut self, e: &E) -> io::Result<bool> {
         match e {
             E::Line(l) => self.line(xy(&l.p1), xy(&l.p2))?,
@@ -300,8 +317,8 @@ impl Pen<'_> {
                     p.is_closed(),
                 )?
             }
-            E::Polyline(p) if p.flags & 80 == 0 => {
-                if p.flags & 8 == 0 {
+            E::Polyline(p) if !p.is_3d_polygon_mesh() && !p.is_polyface_mesh() => {
+                if !p.is_3d_polyline() {
                     self.transform *= ocs(p.normal.z)
                 }
                 self.poly(
@@ -337,6 +354,30 @@ impl Pen<'_> {
                     x.perp() * e.minor_axis_ratio * if e.normal.z < 0. { -1. } else { 1. },
                     e.start_parameter,
                     sweep(e.end_parameter - e.start_parameter),
+                )?
+            }
+            E::Face3D(f) => self.quad(
+                &f.first_corner,
+                &f.second_corner,
+                &f.third_corner,
+                &f.fourth_corner,
+            )?,
+            E::Solid(s) => {
+                self.transform *= ocs(s.extrusion_direction.z);
+                self.quad(
+                    &s.first_corner,
+                    &s.second_corner,
+                    &s.fourth_corner,
+                    &s.third_corner,
+                )?
+            }
+            E::Trace(s) => {
+                self.transform *= ocs(s.extrusion_direction.z);
+                self.quad(
+                    &s.first_corner,
+                    &s.second_corner,
+                    &s.fourth_corner,
+                    &s.third_corner,
                 )?
             }
             E::Spline(s) => return self.spline(s),

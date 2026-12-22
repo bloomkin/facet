@@ -15,6 +15,7 @@ struct Uniforms {
     uint half_grid;
     packed_float3 background;
     uint wire;
+    float2 viewport;
 };
 
 float4 output_color(float3 rgb, uint srgb) {
@@ -74,7 +75,33 @@ vertex Surface shared_main(uint id [[vertex_id]], uint highlight [[instance_id]]
     return shaded(unpack_vertex(data, id), highlight, camera);
 }
 
-fragment float4 profile_fragment(Surface v [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+struct Segment {
+    float3 a [[attribute(0)]];
+    float4 color [[attribute(2)]];
+    float3 b [[attribute(3)]];
+};
+
+struct Stroke {
+    float4 clip [[position]];
+    float3 color;
+    float highlight;
+};
+
+vertex Stroke profile_vertex(Segment edge [[stage_in]], uint id [[vertex_id]], constant Uniforms& camera [[buffer(0)]]) {
+    const float2 corners[] = {{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}};
+    float2 corner = corners[id % 6];
+    float4 a = camera.view_projection * float4(edge.a, 1);
+    float4 b = camera.view_projection * float4(edge.b, 1);
+    float2 delta = (b.xy - a.xy) * camera.viewport;
+    float2 along = delta / max(length(delta), 1e-8);
+    float2 across = float2(-along.y, along.x);
+    float4 p = corner.x < 0 ? a : b;
+    float width = id < 6 ? 1.15 : 1.85;
+    p.xy += (along * corner.x + across * corner.y) * width / camera.viewport;
+    return {p, edge.color.rgb, float(id / 6)};
+}
+
+fragment float4 profile_fragment(Stroke v [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
     float3 color = v.color;
     float3 luma = float3(0.213, 0.715, 0.072);
     bool light = dot(float3(camera.background), luma) > 0.35;

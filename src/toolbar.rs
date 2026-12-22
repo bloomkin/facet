@@ -143,15 +143,13 @@ impl Action {
                 };
                 viewer.toolbar.panel = (open != Some(panel)).then_some(panel);
             }
-            Self::Fit => {
-                let doc = viewer.document.as_ref().unwrap();
-                viewer.camera.fit(doc.inspection.fit_sphere(&doc.mesh));
-            }
+            Self::Fit => viewer.fit(),
             Self::Reset => {
-                viewer.document.as_mut().unwrap().inspection = Default::default();
+                let doc = viewer.document.as_mut().unwrap();
+                doc.inspection = crate::components::Inspection::initial(&doc.mesh);
                 viewer.toolbar = State::default();
                 if viewer.drawing() {
-                    viewer.camera.fit((glam::Vec3::ZERO, 1.))
+                    viewer.fit()
                 } else {
                     viewer.camera.reset();
                 }
@@ -345,7 +343,11 @@ pub fn view(viewer: &Viewer, cx: &Cx<Viewer>, t: &Theme) -> El {
             } else {
                 label
             };
-            bar = bar.child(button(glyph, label, action));
+            let mut item = button(glyph, label, action);
+            if viewer.drawing() && matches!(action, Action::Panel(Panel::Info)) {
+                item = item.child(caption("Layers", t.foreground));
+            }
+            bar = bar.child(item);
         }
     }
     let mut overlay = row()

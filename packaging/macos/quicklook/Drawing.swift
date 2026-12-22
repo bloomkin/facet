@@ -12,11 +12,14 @@ final class Drawing {
                 context, vertices, count, _, _ in
                 let drawing = Unmanaged<Drawing>.fromOpaque(context!).takeUnretainedValue()
                 let data = vertices!
+                var previous: SIMD3<Float>?
                 for i in stride(from: 0, to: count * 10, by: 20) {
-                    let r = CGFloat(data[i+6]), g = CGFloat(data[i+7]), b = CGFloat(data[i+8])
-                    let scale = min(1, 0.32 / max(0.01, 0.213*r + 0.715*g + 0.072*b))
-                    let color = CGColor(red: sqrt(r*scale), green: sqrt(g*scale), blue: sqrt(b*scale), alpha: 1)
-                    if drawing.strokes.last?.0 != color {
+                    let rgb = SIMD3(data[i+6], data[i+7], data[i+8])
+                    if rgb != previous {
+                        previous = rgb
+                        let r = CGFloat(rgb.x), g = CGFloat(rgb.y), b = CGFloat(rgb.z)
+                        let scale = min(1, 0.32 / max(0.01, 0.213*r + 0.715*g + 0.072*b))
+                        let color = CGColor(red: sqrt(r*scale), green: sqrt(g*scale), blue: sqrt(b*scale), alpha: 1)
                         drawing.strokes.append((color, CGMutablePath()))
                     }
                     let stroke = drawing.strokes.last!.1

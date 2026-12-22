@@ -44,6 +44,32 @@ pub enum VisibilityAction {
 }
 
 impl Inspection {
+    pub fn initial(mesh: &Mesh) -> Self {
+        Self {
+            hidden: mesh.hidden_layers.iter().copied().collect(),
+            ..Default::default()
+        }
+    }
+
+    pub fn drawing_fit(&self, mesh: &Mesh, aspect: f32) -> (Vec3, f32) {
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        for (i, layer) in mesh.components.iter().enumerate() {
+            if self.visible(i) {
+                min = min.min(layer.bounds[0]);
+                max = max.max(layer.bounds[1]);
+            }
+        }
+        if !min.is_finite() {
+            return (Vec3::ZERO, 1.);
+        }
+        let half = (max - min) * 0.5;
+        (
+            (min + max) * 0.5,
+            (half.x / aspect).max(half.y) * aspect.min(1.),
+        )
+    }
+
     pub fn select(&mut self, hit: Option<usize>, extend: bool) {
         if !extend {
             self.selected.clear();

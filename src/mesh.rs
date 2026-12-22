@@ -53,6 +53,7 @@ pub struct Hit {
 pub struct Mesh {
     pub outlines: Vec<u32>,
     pub components: Vec<crate::components::Component>,
+    pub hidden_layers: Vec<usize>,
     pub properties: Vec<(String, String)>,
     pub vertices: Arc<Vertices>,
     pub indices: Arc<Indices>,
@@ -234,6 +235,7 @@ impl MeshBuilder {
         Ok(Mesh {
             outlines: Vec::new(),
             components: Vec::new(),
+            hidden_layers: Vec::new(),
             properties: Vec::new(),
             bvh,
             face_starts: self.face_starts,

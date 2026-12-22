@@ -103,7 +103,7 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
                 "{} {}",
                 parts.len(),
                 if mesh.info.segments > 0 {
-                    "layers"
+                    if parts.len() == 1 { "layer" } else { "layers" }
                 } else {
                     "components"
                 }
@@ -196,6 +196,15 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
         );
     }
     let space = (height - 160.).clamp(120., 480.);
+    let (detail_height, list_height) = if mesh.info.segments > 0 {
+        let details = (76. + mesh.properties.len() as f32 * 42.).min(space * 0.6);
+        (
+            details,
+            (parts.len() as f32 * 26. + 2.).min(space - details),
+        )
+    } else {
+        (space * 0.43, space * 0.57)
+    };
     let scroll = |key: &'static str, h, content| {
         col()
             .w_full()
@@ -209,9 +218,9 @@ pub(super) fn view(t: &Theme, doc: &Document, height: f32) -> El {
         .padding(12.)
         .gap(8.)
         .child(buttons)
-        .child(scroll("model-details", space * 0.43, details))
+        .child(scroll("model-details", detail_height, details))
         .child(rune::el().w_full().h(1.).fill(t.foreground.alpha(0.14)))
-        .child(scroll("component-list", space * 0.57, rows))
+        .child(scroll("component-list", list_height, rows))
 }
 
 pub(super) fn component(t: &Theme, viewer: &Viewer, i: usize, width: f32, height: f32) -> El {

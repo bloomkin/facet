@@ -41,6 +41,7 @@ struct Display {
 struct Viewer {
     handle: AppHandle<Viewer>,
     camera: Camera,
+    drawing_aspect: Option<f32>,
     navigation: navigation::State,
     display: Display,
     toolbar: toolbar::State,
@@ -62,6 +63,15 @@ impl Viewer {
         self.document
             .as_ref()
             .is_some_and(|doc| doc.mesh.info.segments > 0)
+    }
+
+    fn fit(&mut self) {
+        let Some(doc) = &self.document else { return };
+        let bounds = match self.drawing_aspect {
+            Some(aspect) => doc.inspection.drawing_fit(&doc.mesh, aspect),
+            None => doc.inspection.fit_sphere(&doc.mesh),
+        };
+        self.camera.fit(bounds);
     }
 
     fn select_view(&mut self, view: View, tx: &mut Tx) {
@@ -242,6 +252,7 @@ fn window(source: Option<Reload>) -> WindowSpec<Viewer> {
     let viewer = Viewer {
         handle,
         camera: Camera::default(),
+        drawing_aspect: None,
         navigation: navigation::State::default(),
         display: Display::default(),
         toolbar: toolbar::State::default(),

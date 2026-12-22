@@ -86,7 +86,11 @@ impl Viewer {
         match result {
             Ok(mesh) => {
                 source.error = None;
-                tx.set_title(name);
+                if mesh.info.segments > 0 && !mesh.properties.is_empty() {
+                    tx.set_title(format!("{name} — Partial DXF · See Layers"));
+                } else {
+                    tx.set_title(name);
+                }
                 if let Some(doc) = &mut self.document {
                     // A covered window may not draw again for a while. Release the
                     // Metal texture holding the previous mesh's vertex pages now.
@@ -98,7 +102,7 @@ impl Viewer {
                         self.toolbar.panel = None;
                     }
                     self.toolbar.tree_hover = None;
-                    doc.inspection = Default::default();
+                    doc.inspection = crate::components::Inspection::initial(&mesh);
                     doc.mesh = mesh;
                     doc.revision += 1;
                 } else {
@@ -108,7 +112,7 @@ impl Viewer {
                         self.camera.finish_animation();
                     }
                     self.document = Some(Document {
-                        inspection: Default::default(),
+                        inspection: crate::components::Inspection::initial(&mesh),
                         mesh,
                         revision: 0,
                         bindings: Default::default(),

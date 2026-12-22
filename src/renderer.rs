@@ -39,6 +39,15 @@ impl Compositor<Viewer> for Renderer {
         }) {
             self.release_gpu();
         }
+        if frame.rt.state.drawing() {
+            let height =
+                (frame.size.1 as f32 - crate::toolbar::BOTTOM_INSET * frame.rt.env().scale).max(1.);
+            let aspect = frame.size.0.max(1) as f32 / height;
+            if frame.rt.state.drawing_aspect.replace(aspect).is_none() {
+                frame.rt.state.fit();
+                frame.rt.state.camera.finish_animation();
+            }
+        }
         if frame.rt.state.camera.animating() {
             if frame.rt.reduced_motion() {
                 frame.rt.state.camera.finish_animation();
@@ -63,7 +72,11 @@ impl Compositor<Viewer> for Renderer {
         let display = frame.rt.state.display;
         let upload_mesh = self.scene.is_none() || doc.bindings.borrow().is_none();
         if upload_mesh {
-            let texture = metal::vertices(frame.device, &mesh.vertices);
+            let texture = if mesh.info.segments > 0 {
+                None
+            } else {
+                metal::vertices(frame.device, &mesh.vertices)
+            };
             let scene = match &mut self.scene {
                 Some(scene)
                     if scene.native_vertices.is_some() == texture.is_none()
@@ -138,6 +151,10 @@ impl Compositor<Viewer> for Renderer {
             half_grid: 12,
             background,
             wire: wire as u32,
+            viewport: [
+                width as f32 / frame.rt.env().scale,
+                height as f32 / frame.rt.env().scale,
+            ],
         };
         frame.write_buffer(&scene.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let doc = frame.rt.state.document.as_ref().unwrap();
@@ -190,14 +207,18 @@ impl Compositor<Viewer> for Renderer {
         }
         if mesh.info.segments > 0 {
             pass.set_pipeline(&scene.pipelines.profile);
+            // Each instance consumes two endpoints. Six vertex IDs form its
+            // screen-space quad, with the draw's first ID encoding the style.
+            let mut stroke = |range: std::ops::Range<u32>, style: u32| {
+                pass.draw(style * 6..style * 6 + 6, range.start / 2..range.end / 2);
+            };
             doc.inspection.draw(
                 mesh.vertices.len() as u32,
                 |i| mesh.components[i].vertices.clone(),
-                |range, instances| pass.draw(range, instances),
+                |range, instances| stroke(range, instances.start),
             );
             if let Some((range, style)) = frame.rt.state.toolbar.preview(doc) {
-                let highlight = 3 - style;
-                pass.draw(range, highlight..highlight + 1);
+                stroke(range, 3 - style);
             }
         } else {
             pass.set_pipeline(if wire {
@@ -251,6 +272,7 @@ struct Uniforms {
     half_grid: u32,
     background: [f32; 3],
     wire: u32,
+    viewport: [f32; 2],
 }
 
 struct Targets {

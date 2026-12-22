@@ -5,7 +5,7 @@ and OCCT_LGPL_EXCEPTION.txt in this directory.
 
 OCCT source: https://github.com/Open-Cascade-SAS/OCCT/tree/V8_0_2
 Cadrum source, patches and build scripts: https://crates.io/crates/cadrum/0.9.3
-Facet source and build instructions: https://github.com/timwedde/facet
+Facet source and build instructions: https://github.com/bloomkin/facet
 
 To rebuild with a modified OCCT, set OCCT_ROOT to its installation directory
 when building Facet. See Cadrum's build.rs for the expected library layout.

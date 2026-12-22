@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 60
     env:
       SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
@@ -69,14 +69,13 @@ jobs:
           security import "$signing_dir/certificate.p12" -k "$keychain" \
             -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
-          security list-keychains -d user -s "$keychain"
           MACOS_SIGN_IDENTITY="$(security find-identity -v -p codesigning "$keychain" |
             awk '/Developer ID Application:/ { print $2 }')"
           if [[ ! "$MACOS_SIGN_IDENTITY" =~ ^[0-9A-Fa-f]{40}$ ]]; then
             echo "Expected one valid Developer ID Application identity." >&2
             exit 1
           fi
-          export MACOS_SIGN_IDENTITY
+          export MACOS_SIGN_IDENTITY MACOS_SIGN_KEYCHAIN="$keychain"
           unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
           # Let dmgbuild and Cargo create normal-permission bundles.
           umask 022

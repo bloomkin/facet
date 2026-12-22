@@ -77,7 +77,7 @@ rm -rf "$framework/XPCServices" "$sparkle/XPCServices"
 sign_flags=(--force --sign "$sign_identity")
 app_flags=("${sign_flags[@]}")
 if [[ "$sign_identity" != "-" ]]; then
-    sign_flags+=(--timestamp)
+    sign_flags+=(--timestamp --keychain "${MACOS_SIGN_KEYCHAIN:?Set the signing keychain path}")
     # Ad hoc signatures have no team ID for the hardened runtime's library validation.
     app_flags=("${sign_flags[@]}" --options runtime)
 fi

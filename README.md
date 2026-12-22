@@ -10,7 +10,7 @@
 
 See the [changelog](CHANGELOG.md) for what’s new.
 
-1. Download the `.dmg` under **Assets** on the [latest Facet release](https://github.com/timwedde/facet/releases/latest).
+1. Download the `.dmg` under **Assets** on the [latest Facet release](https://github.com/bloomkin/facet/releases/latest).
 2. Open the DMG and drag **Facet** into **Applications**.
 3. Open **Facet** from Applications.
 

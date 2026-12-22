@@ -9,6 +9,14 @@ final class Thumbnail: QLThumbnailProvider {
             let side = min(request.maximumSize.width, request.maximumSize.height)
             let image: NSImage
             switch request.fileURL.pathExtension.lowercased() {
+            case "dxf":
+                let drawing = try Drawing(url: request.fileURL)
+                let size = CGSize(width: side, height: side)
+                handler(QLThumbnailReply(contextSize: size, drawing: { context in
+                    drawing.draw(in: context, size: size)
+                    return true
+                }), nil)
+                return
             case "sldprt", "sldasm":
                 image = try solidWorksPreview(request.fileURL)
             default:

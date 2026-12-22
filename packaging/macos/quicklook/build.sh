@@ -23,7 +23,7 @@ for kind in Preview Thumbnail; do
     bundle="$app/Contents/PlugIns/Facet$kind.appex"
     mkdir -p "$bundle/Contents/MacOS"
     xcrun swiftc -O -application-extension -parse-as-library -target arm64-apple-macos12 \
-        -import-objc-header "$src/Model.h" "$src/Model.swift" "$src/$kind.swift" \
+        -import-objc-header "$src/Model.h" "$src/Model.swift" "$src/Drawing.swift" "$src/$kind.swift" \
         -L "$frameworks" -lfacet -Xlinker -rpath -Xlinker @executable_path/../../../../Frameworks \
         -Xlinker -e -Xlinker _NSExtensionMain -o "$bundle/Contents/MacOS/Facet$kind"
     cat > "$bundle/Contents/Info.plist" <<PLIST

@@ -4,6 +4,7 @@ import SceneKit
 @objc(Preview)
 final class Preview: NSViewController, QLPreviewingController {
     private let canvas = SCNView()
+    private let drawing = DrawingView()
     private var current: URL?
 
     override func loadView() {
@@ -18,6 +19,24 @@ final class Preview: NSViewController, QLPreviewingController {
     func preparePreviewOfFile(at url: URL, completionHandler complete: @escaping (Error?) -> Void) {
         current = url
         canvas.scene = nil
+        drawing.removeFromSuperview()
+        drawing.profile = nil
+        if url.pathExtension.lowercased() == "dxf" {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try Drawing(url: url) }
+                DispatchQueue.main.async {
+                    guard self.current == url else { return complete(CocoaError(.userCancelled)) }
+                    do {
+                        self.drawing.profile = try result.get()
+                        self.drawing.frame = self.canvas.bounds
+                        self.drawing.autoresizingMask = [.width, .height]
+                        self.canvas.addSubview(self.drawing)
+                        complete(nil)
+                    } catch { complete(error) }
+                }
+            }
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try Model(url: url) }
             DispatchQueue.main.async {

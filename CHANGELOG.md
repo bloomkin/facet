@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.6 — 2026-12-22
+
+### Changed
+
+- Facet now checks for updates in the Bloomkin GitHub organization.
+
 ## 0.1.5 — 2026-12-22
 
 ### Fixed

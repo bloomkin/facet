@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.5 — 2026-12-22
+
 ### Fixed
 
 - Trackpad panning in DXF Quick Look previews now follows the same direction as Facet.

@@ -27,7 +27,7 @@ impl Cursor {
             }
             let lines =
                 &doc.mesh.vertices[part.vertices.start as usize..part.vertices.end as usize];
-            for pair in lines.chunks_exact(2) {
+            for pair in lines.as_chunks::<2>().0 {
                 let a = Vec3::from(pair[0].position).truncate();
                 let ab = Vec3::from(pair[1].position).truncate() - a;
                 let t = ((point - a).dot(ab) / ab.length_squared()).clamp(0., 1.);

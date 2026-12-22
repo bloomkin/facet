@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.4 — 2026-12-22
+
 ### Added
 
 - Open ASCII and binary DXF profiles in a flat view. Check drawing dimensions, click a line to select its layer, and hide or isolate layers.

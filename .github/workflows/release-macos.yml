@@ -33,6 +33,11 @@ jobs:
           fi
           : "${SPARKLE_PUBLIC_KEY:?Set the SPARKLE_PUBLIC_KEY repository variable}"
 
+      - name: Extract release notes from the changelog
+        shell: bash
+        run: |
+          awk -v version="${GITHUB_REF_NAME#v}" -f packaging/release-notes.awk CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Ensure the Metal compiler is available
@@ -104,14 +109,6 @@ jobs:
           xcrun stapler staple "$DMG"
           xcrun stapler validate "$DMG"
 
-      - name: Generate the release notes
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$GITHUB_REF_NAME" --jq .body > "$RUNNER_TEMP/release-notes.md"
-
       - name: Download the previous stable release
         id: previous
         shell: bash
@@ -173,6 +170,7 @@ jobs:
               echo "Release $tag is already published." >&2
               exit 1
             fi
+            gh release edit "$tag" --notes-file "$RUNNER_TEMP/release-notes.md"
           else
             gh release create "$tag" --verify-tag --draft --title "Facet ${tag#v}" \
               --notes-file "$RUNNER_TEMP/release-notes.md"

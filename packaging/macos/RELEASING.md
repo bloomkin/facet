@@ -52,12 +52,15 @@ Encode the Apple files with `base64 -i FILE`. For a new signing key, run `bin/ge
 
 ## Publish a release
 
-Commit the new version in `Cargo.toml` and `Cargo.lock`. Push the commit and a matching stable tag to GitHub. For example, for version 0.1.1 run the following.
+Update the version in `Cargo.toml` and `Cargo.lock`. Review the [changelog](../../CHANGELOG.md), consolidate the unreleased bullets under a dated heading such as `## 0.2.0 — 2026-12-22`, and restore an empty `## Unreleased` above it.
+
+Preview the notes before committing all three files. The workflow requires exactly one dated section for the tag with at least one bullet. It uses that section for both GitHub Releases and Sparkle.
 
 ```sh
-git tag v0.1.1
-git push origin HEAD
-git push origin v0.1.1
+awk -v version=0.2.0 -f packaging/release-notes.awk CHANGELOG.md
+git commit -m "Release v0.2.0" -- Cargo.toml Cargo.lock CHANGELOG.md
+git tag v0.2.0
+git push origin HEAD v0.2.0
 ```
 
 The tag starts the macOS workflow. It signs the app and DMG with Developer ID, notarizes and staples the DMG, and signs the Sparkle appcast. When Sparkle produces a delta from the previous stable DMG, the workflow applies it and checks the patched app’s signature before publishing all assets together. The full DMG remains available for every update.

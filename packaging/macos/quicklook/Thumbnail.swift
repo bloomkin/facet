@@ -11,9 +11,9 @@ final class Thumbnail: QLThumbnailProvider {
             switch request.fileURL.pathExtension.lowercased() {
             case "dxf":
                 let drawing = try Drawing(url: request.fileURL)
-                let size = CGSize(width: side, height: side)
-                handler(QLThumbnailReply(contextSize: size, drawing: { context in
-                    drawing.draw(in: context, size: size)
+                handler(QLThumbnailReply(contextSize: request.maximumSize, drawing: { context in
+                    // Quick Look allocates the bitmap in pixels, including the display scale.
+                    drawing.draw(in: context, size: CGSize(width: context.width, height: context.height))
                     return true
                 }), nil)
                 return

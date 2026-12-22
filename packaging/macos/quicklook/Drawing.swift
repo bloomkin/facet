@@ -81,7 +81,7 @@ final class DrawingView: NSView {
     override func mouseDragged(with event: NSEvent) { pan(event.deltaX, -event.deltaY) }
     override func magnify(with event: NSEvent) { magnify(event, by: 1 + event.magnification) }
     override func scrollWheel(with event: NSEvent) {
-        if event.hasPreciseScrollingDeltas { pan(event.scrollingDeltaX, event.scrollingDeltaY) }
+        if event.hasPreciseScrollingDeltas { pan(-event.scrollingDeltaX, -event.scrollingDeltaY) }
         else { magnify(event, by: exp(event.scrollingDeltaY * 0.12)) }
     }
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Trackpad panning in DXF Quick Look previews now follows the same direction as Facet.
+- DXF thumbnails are centered and fill the available space in Finder on Retina displays.
+
 ## 0.1.4 — 2026-12-22
 
 ### Added

@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+## 0.1.7 — 2026-12-23
+
 ### Added
 
-- Open `.gltf` scenes with embedded or local buffers and textures. Facet reloads the scene when a referenced file changes.
-- Open static GLB models with inspectable parts, colors, and embedded textures, including Finder thumbnails and Quick Look previews.
+- Open static glTF models (`.glb` and `.gltf`) with inspectable parts, vertex colors, and embedded or local textures.
+- Facet reloads the scene when a referenced buffer or texture changes.
+- Preview GLB models in Quick Look and see thumbnails in Finder.
 
 ## 0.1.6 — 2026-12-22
 

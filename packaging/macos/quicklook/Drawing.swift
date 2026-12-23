@@ -9,7 +9,7 @@ final class Drawing {
     init(url: URL) throws {
         let loaded = url.withUnsafeFileSystemRepresentation { path in
             facet_load_mesh(path, Unmanaged.passUnretained(self).toOpaque()) {
-                context, vertices, count, _, _ in
+                context, vertices, count, _, _, _, _, _ in
                 let drawing = Unmanaged<Drawing>.fromOpaque(context!).takeUnretainedValue()
                 let data = vertices!
                 var previous: SIMD3<Float>?

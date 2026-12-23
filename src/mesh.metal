@@ -36,10 +36,11 @@ struct Surface {
     float3 normal;
     float3 color;
     float highlight;
+    float2 uv;
 };
 
 Surface shaded(Vertex v, uint highlight, constant Uniforms& camera) {
-    return {camera.view_projection * float4(v.position, 1.0), v.position, v.normal.xyz, v.color.xyz, float(highlight)};
+    return {camera.view_projection * float4(v.position, 1.0), v.position, v.normal.xyz, v.color.xyz, float(highlight), float2(0)};
 }
 
 vertex Surface vertex_main(Vertex v [[stage_in]], uint highlight [[instance_id]], constant Uniforms& camera [[buffer(0)]]) {
@@ -73,6 +74,27 @@ Vertex unpack_vertex(Stream data, uint id) {
 
 vertex Surface shared_main(uint id [[vertex_id]], uint highlight [[instance_id]], Stream data [[texture(0)]], constant Uniforms& camera [[buffer(0)]]) {
     return shaded(unpack_vertex(data, id), highlight, camera);
+}
+
+struct TexturedVertex {
+    float3 position [[attribute(0)]];
+    float4 normal [[attribute(1)]];
+    float4 color [[attribute(2)]];
+    float2 uv [[attribute(3)]];
+};
+
+vertex Surface textured_main(TexturedVertex v [[stage_in]], uint highlight [[instance_id]], constant Uniforms& camera [[buffer(0)]]) {
+    Surface s = shaded({v.position, v.normal, v.color}, highlight, camera);
+    s.uv = v.uv;
+    return s;
+}
+
+struct UV { float2 value [[attribute(3)]]; };
+
+vertex Surface textured_shared(UV uv [[stage_in]], uint id [[vertex_id]], uint highlight [[instance_id]], Stream data [[texture(0)]], constant Uniforms& camera [[buffer(0)]]) {
+    Surface s = shaded(unpack_vertex(data, id), highlight, camera);
+    s.uv = uv.value;
+    return s;
 }
 
 struct Segment {
@@ -115,7 +137,7 @@ fragment float4 profile_fragment(Stroke v [[stage_in]], constant Uniforms& camer
     return output_color(color, camera.srgb);
 }
 
-fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+float4 illuminate(Surface surface, constant Uniforms& camera) {
     float3 view = normalize(float3(camera.view_origin) - camera.perspective * surface.position);
     float3 normal = normalize(surface.normal);
     float3 n = dot(normal, view) >= 0.0 ? normal : -normal;
@@ -130,6 +152,16 @@ fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& c
     auto shine = 0.22 * pow(max(dot(n, normalize(key + view)), 0.0), 34.0);
     auto rim = 0.13 * pow(1.0 - clamp(dot(n, view),0.0,1.0), 3.0);
     return output_color(albedo * light + float3(shine + rim), camera.srgb);
+}
+
+fragment float4 fragment_main(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]]) {
+    return illuminate(surface, camera);
+}
+
+fragment float4 textured_fragment(Surface surface [[stage_in]], constant Uniforms& camera [[buffer(0)]],
+                                  texture2d<float> image [[texture(0)]], sampler filtering [[sampler(0)]]) {
+    surface.color *= image.sample(filtering, surface.uv).rgb;
+    return illuminate(surface, camera);
 }
 
 // Reserve near depth so both previews reveal parts inside a closed assembly.

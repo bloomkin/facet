@@ -54,7 +54,7 @@ pub fn configure(mut app: App<Viewer>, viewer: &Viewer) -> App<Viewer> {
 pub fn choose_files(tx: &mut Tx) {
     let options = FileDialogOptions::default().filter(
         "CAD Files",
-        &["dxf", "stl", "step", "stp", "sldprt", "sldasm"],
+        &["dxf", "glb", "stl", "step", "stp", "sldprt", "sldasm"],
     );
     tx.open_files(options, |viewer, result, tx| {
         let paths = result.unwrap_or_else(|error| {

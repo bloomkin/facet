@@ -10,6 +10,7 @@ pub(super) struct Pipelines {
     pub format: gpu::TextureFormat,
     shared: bool,
     pub preview: gpu::RenderPipeline,
+    pub textured: gpu::RenderPipeline,
     pub solid: gpu::RenderPipeline,
     pub profile: gpu::RenderPipeline,
     pub lines: gpu::RenderPipeline,
@@ -68,6 +69,9 @@ impl Pipelines {
                 Some("Facet"),
                 include_bytes!(concat!(env!("OUT_DIR"), "/mesh.metallib")),
                 &[
+                    ("textured_main", [0; 3]),
+                    ("textured_shared", [0; 3]),
+                    ("textured_fragment", [0; 3]),
                     ("vertex_main", [0; 3]),
                     ("shared_main", [0; 3]),
                     ("shared_edge", [0; 3]),
@@ -81,6 +85,32 @@ impl Pipelines {
                 ],
             )
             .expect("Load bundled model shaders");
+        let material = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                gpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Texture {
+                        sample_type: gpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: gpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                gpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let textured_layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&layout), Some(&material)],
+            immediate_size: 0,
+        });
         let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&layout)],
@@ -95,7 +125,11 @@ impl Pipelines {
                 || polygon_mode == gpu::PolygonMode::Line;
             device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
                 label: Some(vertex),
-                layout: Some(&layout),
+                layout: Some(if fragment == "textured_fragment" {
+                    &textured_layout
+                } else {
+                    &layout
+                }),
                 vertex: gpu::VertexState {
                     module: &shader,
                     entry_point: Some(vertex),
@@ -146,7 +180,24 @@ impl Pipelines {
         } else {
             ("vertex_main", "edge_vertex", buffers.as_slice())
         };
+        let mut textured = layout.to_vec();
+        textured.push(Some(gpu::VertexBufferLayout {
+            array_stride: 8,
+            step_mode: gpu::VertexStepMode::Vertex,
+            attributes: &gpu::vertex_attr_array![3 => Float32x2],
+        }));
         Self {
+            textured: pipeline(
+                if shared {
+                    "textured_shared"
+                } else {
+                    "textured_main"
+                },
+                "textured_fragment",
+                TriangleList,
+                Fill,
+                &textured,
+            ),
             device: device.key(),
             format,
             shared,

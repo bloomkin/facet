@@ -1,6 +1,7 @@
 mod edges;
 mod metal;
 mod pipelines;
+mod textures;
 use pipelines::Pipelines;
 use std::{cell::RefCell, rc::Rc};
 
@@ -107,6 +108,13 @@ impl Compositor<Viewer> for Renderer {
                     bytemuck::cast_slice(&mesh.indices),
                 )
             });
+            scene.materials = textures::Materials::new(
+                frame.device,
+                frame.queue,
+                frame.encoder,
+                &scene.pipelines,
+                &mesh.textures,
+            );
             self.warming = None;
         }
         let scene = self.scene.as_mut().unwrap();
@@ -228,10 +236,32 @@ impl Compositor<Viewer> for Renderer {
             });
             if let Some(indices) = &scene.triangles {
                 pass.set_index_buffer(indices.slice(..), gpu::IndexFormat::Uint32);
+                let materials = scene
+                    .materials
+                    .as_ref()
+                    .filter(|_| !wire && display.model.is_none());
+                if let Some(materials) = materials {
+                    pass.set_vertex_buffer(
+                        u32::from(scene.native_vertices.is_some()),
+                        materials.uv.slice(..),
+                    );
+                }
                 doc.inspection.draw(
                     vertex_count,
                     |i| doc.mesh.components[i].indices.clone(),
-                    |range, instances| pass.draw_indexed(range, 0, instances),
+                    |range, instances| {
+                        if let Some(materials) = materials {
+                            materials.draw(
+                                &mut pass,
+                                &scene.pipelines,
+                                &mesh.textures.ranges,
+                                range,
+                                instances,
+                            );
+                        } else {
+                            pass.draw_indexed(range, 0, instances);
+                        }
+                    },
                 );
             } else {
                 pass.draw(0..vertex_count, 0..1);
@@ -298,6 +328,7 @@ struct Scene {
     native_vertices: Option<gpu::Buffer>,
     uniforms: gpu::Buffer,
     bindings: MeshBindings,
+    materials: Option<textures::Materials>,
     triangles: Option<gpu::Buffer>,
     edges: edges::Outlines,
 }
@@ -367,6 +398,7 @@ impl Scene {
             bindings,
             uniforms,
             pipelines,
+            materials: None,
             triangles: None,
             edges: Default::default(),
         }

@@ -5,8 +5,27 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-// Swift reads both buffers during the callback. No Rust allocations cross the ABI.
-type Receive = extern "C" fn(*mut c_void, *const f32, usize, *const u32, usize);
+// Swift copies these buffers during the callback.
+#[repr(C)]
+struct Surface {
+    start: u32,
+    count: u32,
+    pixels: *const u8,
+    width: u32,
+    height: u32,
+    wrap: [u32; 2],
+}
+
+type Receive = extern "C" fn(
+    *mut c_void,
+    *const f32,
+    usize,
+    *const u32,
+    usize,
+    *const f32,
+    *const Surface,
+    usize,
+);
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn facet_load_mesh(
@@ -38,12 +57,31 @@ unsafe extern "C" fn facet_load_mesh(
         } else {
             mesh.vertices.iter().for_each(append);
         }
+        let surfaces: Vec<_> = mesh
+            .textures
+            .ranges
+            .iter()
+            .map(|range| {
+                let image = range.texture.map(|id| &mesh.textures.images[id]);
+                Surface {
+                    start: range.indices.start,
+                    count: range.indices.end - range.indices.start,
+                    pixels: image.map_or(std::ptr::null(), |t| t.pixels.as_ptr()),
+                    width: image.map_or(0, |t| t.pixels.width()),
+                    height: image.map_or(0, |t| t.pixels.height()),
+                    wrap: image.map_or([0; 2], |t| t.wrap.map(|w| w.as_gl_enum())),
+                }
+            })
+            .collect();
         receive(
             context,
             vertices.as_ptr(),
             vertices.len() / 10,
             mesh.indices.as_ptr(),
             mesh.indices.len(),
+            mesh.textures.uv.as_ptr().cast(),
+            surfaces.as_ptr(),
+            surfaces.len(),
         );
         true
     })

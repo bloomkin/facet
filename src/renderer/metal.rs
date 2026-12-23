@@ -107,7 +107,7 @@ pub(super) fn vertices(
     )
 }
 
-fn texture(
+pub(super) fn texture(
     (width, height): (u32, u32),
     format: F,
     sample_count: u32,

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Open static GLB models with inspectable parts, colors, and embedded textures, including Finder thumbnails and Quick Look previews.
+
 ## 0.1.6 — 2026-12-22
 
 ### Changed

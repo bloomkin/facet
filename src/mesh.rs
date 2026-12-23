@@ -50,7 +50,27 @@ pub struct Hit {
     pub triangle: usize,
 }
 
+pub struct Texture {
+    pub pixels: image::RgbaImage,
+    pub wrap: [gltf::texture::WrappingMode; 2],
+    pub mag: Option<gltf::texture::MagFilter>,
+    pub min: Option<gltf::texture::MinFilter>,
+}
+
+pub struct MaterialRange {
+    pub indices: std::ops::Range<u32>,
+    pub texture: Option<usize>,
+}
+
+#[derive(Default)]
+pub struct Textures {
+    pub uv: Vec<[f32; 2]>,
+    pub images: Vec<Texture>,
+    pub ranges: Vec<MaterialRange>,
+}
+
 pub struct Mesh {
+    pub textures: Textures,
     pub outlines: Vec<u32>,
     pub components: Vec<crate::components::Component>,
     pub hidden_layers: Vec<usize>,
@@ -97,11 +117,12 @@ impl Mesh {
                 crate::step::read(File::open(path)?, vertex_capacity, cancelled)
             }
             Some("sldprt" | "sldasm") => crate::solidworks::read(path, vertex_capacity, cancelled),
+            Some("glb") => crate::glb::read(path, vertex_capacity, cancelled),
             Some("dxf") => crate::drawing::read(path, vertex_capacity, cancelled),
             Some("stl") => stl::read(&mut File::open(path)?, cancelled),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Expected a DXF, STL, STEP, STP, SLDPRT or SLDASM file",
+                "Expected a DXF, GLB, STL, STEP, STP, SLDPRT or SLDASM file",
             )),
         }
     }
@@ -233,6 +254,7 @@ impl MeshBuilder {
             picking::index(&vertices, &self.indices, triangles, cancelled)?
         };
         Ok(Mesh {
+            textures: Default::default(),
             outlines: Vec::new(),
             components: Vec::new(),
             hidden_layers: Vec::new(),

@@ -12,6 +12,9 @@ rayon = "1"
 sldw-core = { git = "https://github.com/timwedde/solidworks-dll", rev = "35f91266e08f7a5ad4fc280a2b3ba61813cb6e0a" }
 sldw-read = { git = "https://github.com/timwedde/solidworks-dll", rev = "35f91266e08f7a5ad4fc280a2b3ba61813cb6e0a" }
 glam = "0.34"
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_texture_transform"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+base64 = "0.22"
 memmap2 = "0.9"
 notify = "9"
 obvhs = { version = "0.4", features = ["small_bvh2_node"] }

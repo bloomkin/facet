@@ -9,7 +9,7 @@ use notify::{
 };
 use rune::AppHandle;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::PathBuf,
     sync::{
@@ -26,7 +26,7 @@ pub(super) enum Command {
     Retry(usize),
     Close(usize),
     Changed(notify::Event),
-    Finished(usize, io::Result<Arc<Mesh>>),
+    Finished(usize, io::Result<Arc<Mesh>>, HashSet<PathBuf>),
     Reclaim,
 }
 
@@ -43,6 +43,7 @@ pub(super) fn send(command: Command) {
 struct Job {
     handle: AppHandle<Viewer>,
     path: PathBuf,
+    dependencies: HashSet<PathBuf>,
     capacity: usize,
     due: Option<Instant>,
     running: Option<Arc<AtomicBool>>,
@@ -63,9 +64,12 @@ impl Job {
         let capacity = self.capacity;
         WORKERS.spawn_fifo(move || {
             // An unhandled panic in detached Rayon work aborts the process.
-            let result = std::panic::catch_unwind(|| Mesh::load(&path, capacity, &cancel))
-                .unwrap_or_else(|_| Err(io::Error::other("Model import panicked")));
-            send(Command::Finished(id, result.map(Arc::new)));
+            let mut dependencies = HashSet::new();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Mesh::load_tracked(&path, capacity, &cancel, &mut dependencies)
+            }))
+            .unwrap_or_else(|_| Err(io::Error::other("Model import panicked")));
+            send(Command::Finished(id, result.map(Arc::new), dependencies));
         });
     }
 }
@@ -82,6 +86,34 @@ fn run(rx: mpsc::Receiver<Command>) {
     })
     .map_err(|error| eprintln!("facet: cannot watch files: {error}"))
     .ok();
+
+    // Multiple documents and their resources can share a directory watch.
+    let mut watched = HashSet::<PathBuf>::new();
+    let mut sync_watches = |jobs: &HashMap<usize, Job>| {
+        let Some(watcher) = &mut watcher else { return };
+        let needed: HashSet<_> = jobs
+            .values()
+            .flat_map(|job| std::iter::once(&job.path).chain(&job.dependencies))
+            .filter_map(|path| path.parent())
+            .collect();
+        watched.retain(|dir| {
+            if needed.contains(dir.as_path()) {
+                return true;
+            }
+            let _ = watcher.unwatch(dir);
+            false
+        });
+        for dir in needed {
+            if !watched.contains(dir) {
+                match watcher.watch(dir, RecursiveMode::NonRecursive) {
+                    Ok(()) => {
+                        watched.insert(dir.to_owned());
+                    }
+                    Err(error) => eprintln!("facet: cannot watch {}: {error}", dir.display()),
+                }
+            }
+        }
+    };
 
     loop {
         let next = jobs
@@ -116,23 +148,18 @@ fn run(rx: mpsc::Receiver<Command>) {
                     }
                     _ => path,
                 };
-                if let Some(parent) = path.parent()
-                    && !jobs.values().any(|j| j.path.parent() == Some(parent))
-                    && let Some(watcher) = &mut watcher
-                    && let Err(error) = watcher.watch(parent, RecursiveMode::NonRecursive)
-                {
-                    eprintln!("facet: cannot watch {}: {error}", parent.display());
-                }
                 jobs.insert(
                     id,
                     Job {
                         handle,
                         path,
+                        dependencies: HashSet::new(),
                         capacity: 0,
                         due: Some(Instant::now()),
                         running: None,
                     },
                 );
+                sync_watches(&jobs);
                 continue;
             }
             Command::Retry(id) => {
@@ -149,14 +176,19 @@ fn run(rx: mpsc::Receiver<Command>) {
                     continue;
                 }
                 for job in jobs.values_mut() {
-                    if rescan || event.paths.contains(&job.path) {
+                    if rescan
+                        || event
+                            .paths
+                            .iter()
+                            .any(|path| path == &job.path || job.dependencies.contains(path))
+                    {
                         job.cancel();
                         job.due = Some(Instant::now() + Duration::from_millis(180));
                     }
                 }
                 continue;
             }
-            Command::Finished(id, result) => {
+            Command::Finished(id, result, dependencies) => {
                 active -= 1;
                 if let Some(job) = jobs.get_mut(&id) {
                     job.running = None;
@@ -165,24 +197,24 @@ fn run(rx: mpsc::Receiver<Command>) {
                     }
                     if let Ok(mesh) = &result {
                         job.capacity = mesh.vertex_capacity();
+                        job.dependencies = dependencies;
+                    } else {
+                        // Keep watching the last valid scene during a partial save.
+                        job.dependencies.extend(dependencies);
                     }
                     job.handle.update(move |viewer, tx| {
                         viewer.imported(result, tx);
                         // Let the UI drop the previous mesh before reclaiming pages.
                         send(Command::Reclaim);
                     });
+                    sync_watches(&jobs);
                     continue;
                 }
             }
             Command::Close(id) => {
                 if let Some(job) = jobs.remove(&id) {
                     job.cancel();
-                    if let Some(parent) = job.path.parent()
-                        && !jobs.values().any(|j| j.path.parent() == Some(parent))
-                        && let Some(watcher) = &mut watcher
-                    {
-                        let _ = watcher.unwatch(parent);
-                    }
+                    sync_watches(&jobs);
                 }
             }
             Command::Reclaim => {}

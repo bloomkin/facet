@@ -1,6 +1,6 @@
 pub mod components;
 mod drawing;
-mod glb;
+mod gltf;
 pub mod mesh;
 mod quicklook;
 mod solidworks;

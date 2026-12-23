@@ -61,6 +61,18 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>glTF model</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.khronos.gltf</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>STL model</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
@@ -130,6 +142,23 @@
 				<string>glb</string>
 				<key>public.mime-type</key>
 				<string>model/gltf-binary</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.khronos.gltf</string>
+			<key>UTTypeDescription</key>
+			<string>glTF model</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>gltf</string>
+				<key>public.mime-type</key>
+				<string>model/gltf+json</string>
 			</dict>
 		</dict>
 		<dict>

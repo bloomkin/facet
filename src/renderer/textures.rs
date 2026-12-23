@@ -21,7 +21,7 @@ impl Materials {
             return None;
         }
         let uv = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
-            label: Some("GLB UVs"),
+            label: Some("glTF UVs"),
             contents: bytemuck::cast_slice(&textures.uv),
             usage: gpu::BufferUsages::VERTEX,
         });
@@ -53,7 +53,7 @@ impl Materials {
             if desc.mip_level_count > 1 {
                 generator
                     .generate(encoder, &texture)
-                    .expect("Generate GLB mipmaps");
+                    .expect("Generate glTF mipmaps");
             }
             let view = texture.create_view(&Default::default());
             let [address_mode_u, address_mode_v] = image.wrap.map(|mode| match mode {

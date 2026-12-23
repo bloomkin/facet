@@ -3,7 +3,7 @@
 <dict>
     <key>com.apple.security.app-sandbox</key>
     <true/>
-    <!-- SolidWorks assemblies can reference adjacent part files in any directory. -->
+    <!-- SolidWorks assemblies and glTF scenes can reference files alongside the model. -->
     <key>com.apple.security.temporary-exception.files.absolute-path.read-only</key>
     <array>
         <string>/</string>

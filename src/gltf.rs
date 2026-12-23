@@ -8,39 +8,134 @@ use crate::{
 use base64::Engine;
 use glam::{Affine2, DMat4, DVec3, Vec2, Vec3};
 use gltf::{Node, Primitive, mesh::Mode};
-use std::{collections::HashMap, fs, io, path::Path, sync::atomic::AtomicBool};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    fs,
+    io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
+    path::{Component as PathComponent, Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
 
 fn invalid(message: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
 }
 
-pub fn read(path: &Path, capacity: usize, cancelled: &AtomicBool) -> io::Result<Mesh> {
+pub fn read(
+    path: &Path,
+    capacity: usize,
+    cancelled: &AtomicBool,
+    dependencies: &mut HashSet<PathBuf>,
+) -> io::Result<Mesh> {
     let bytes = fs::read(path)?;
     check_cancelled(cancelled)?;
-    // Borrow the binary chunk directly, including any embedded images.
-    let glb = gltf::binary::Glb::from_slice(&bytes).map_err(invalid)?;
-    let blob = glb
-        .bin
-        .as_deref()
-        .ok_or_else(|| invalid("Missing GLB binary data"))?;
-    import(&glb.json, blob, capacity, cancelled)
+    let glb;
+    let (json, blob) = if bytes.starts_with(b"glTF") {
+        glb = gltf::binary::Glb::from_slice(&bytes).map_err(invalid)?;
+        (glb.json.as_ref(), glb.bin.as_deref())
+    } else {
+        (bytes.as_slice(), None)
+    };
+    let resources = Resources {
+        directory: path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+        dependencies,
+    };
+    import(json, blob, resources, capacity, cancelled)
 }
 
-fn import(json: &[u8], blob: &[u8], capacity: usize, cancelled: &AtomicBool) -> io::Result<Mesh> {
+struct Resources<'a> {
+    directory: &'a Path,
+    dependencies: &'a mut HashSet<PathBuf>,
+}
+
+impl Resources<'_> {
+    fn read(&mut self, uri: &str) -> io::Result<Vec<u8>> {
+        if let Some(data) = uri.strip_prefix("data:") {
+            let (_, encoded) = data
+                .split_once(";base64,")
+                .ok_or_else(|| invalid("Expected a Base64 glTF data URI"))?;
+            return base64::engine::general_purpose::STANDARD
+                .decode(
+                    percent_encoding::percent_decode_str(encoded)
+                        .decode_utf8()
+                        .map_err(invalid)?
+                        .as_bytes(),
+                )
+                .map_err(invalid);
+        }
+        let name = percent_encoding::percent_decode_str(uri)
+            .decode_utf8()
+            .map_err(invalid)?;
+        let mut relative = PathBuf::new();
+        for part in Path::new(name.as_ref()).components() {
+            match part {
+                PathComponent::Normal(value) => relative.push(value),
+                PathComponent::CurDir => (),
+                PathComponent::ParentDir if relative.pop() => (),
+                _ => return Err(invalid("glTF resource outside the model folder")),
+            }
+        }
+        if relative.as_os_str().is_empty() || name.contains([':', '\\']) {
+            return Err(invalid("Expected a local relative glTF resource"));
+        }
+        let path = self.directory.canonicalize()?.join(relative);
+        // Reject links in every component at open time, including on an atomic replacement.
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+            .open(&path)
+            .inspect_err(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    self.dependencies.insert(path.clone());
+                }
+            })
+            .map_err(|error| {
+                io::Error::new(error.kind(), format!("Cannot open {name}: {error}"))
+            })?;
+        if !file.metadata()?.is_file() {
+            return Err(invalid("Expected a regular glTF resource file"));
+        }
+        self.dependencies.insert(path);
+        let mut bytes = vec![];
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+}
+
+fn import(
+    json: &[u8],
+    blob: Option<&[u8]>,
+    mut resources: Resources,
+    capacity: usize,
+    cancelled: &AtomicBool,
+) -> io::Result<Mesh> {
     let root = gltf::json::deserialize::from_slice(json).map_err(invalid)?;
     let file = gltf::Document::from_json(root).map_err(invalid)?;
-    if file
-        .buffers()
-        .any(|b| !matches!(b.source(), gltf::buffer::Source::Bin) || b.length() > blob.len())
-    {
-        return Err(invalid("Expected self-contained GLB buffers"));
+    let mut buffers = Vec::new();
+    for buffer in file.buffers() {
+        check_cancelled(cancelled)?;
+        let bytes = match buffer.source() {
+            gltf::buffer::Source::Bin => {
+                Cow::Borrowed(blob.ok_or_else(|| invalid("Missing GLB binary data"))?)
+            }
+            gltf::buffer::Source::Uri(uri) => Cow::Owned(resources.read(uri)?),
+        };
+        if bytes.len() < buffer.length() {
+            return Err(invalid(format!("Truncated glTF buffer {}", buffer.index())));
+        }
+        buffers.push(bytes);
     }
     let scene = file
         .default_scene()
         .or_else(|| file.scenes().next())
-        .ok_or_else(|| invalid("Missing GLB scene"))?;
+        .ok_or_else(|| invalid("Missing glTF scene"))?;
     let mut import = Import {
-        blob,
+        buffers,
+        resources,
         cancelled,
         builder: MeshBuilder::with_capacity(capacity)?,
         components: vec![],
@@ -60,7 +155,7 @@ fn import(json: &[u8], blob: &[u8], capacity: usize, cancelled: &AtomicBool) -> 
     while let Some((node, parent, prefix)) = stack.pop() {
         check_cancelled(cancelled)?;
         if std::mem::replace(&mut visited[node.index()], true) {
-            return Err(invalid("Repeated GLB scene node"));
+            return Err(invalid("Repeated glTF scene node"));
         }
         let world = parent
             * DMat4::from_cols_array_2d(&node.transform().matrix().map(|col| col.map(f64::from)));
@@ -91,7 +186,8 @@ fn import(json: &[u8], blob: &[u8], capacity: usize, cancelled: &AtomicBool) -> 
 }
 
 struct Import<'a> {
-    blob: &'a [u8],
+    buffers: Vec<Cow<'a, [u8]>>,
+    resources: Resources<'a>,
     cancelled: &'a AtomicBool,
     builder: MeshBuilder,
     components: Vec<Component>,
@@ -162,19 +258,11 @@ impl Import<'_> {
         check_cancelled(self.cancelled)?;
         let decoded;
         let bytes = match texture.source().source() {
-            gltf::image::Source::View { view, .. } => self
-                .blob
+            gltf::image::Source::View { view, .. } => self.buffers[view.buffer().index()]
                 .get(view.offset()..view.offset().saturating_add(view.length()))
-                .ok_or_else(|| invalid("Invalid GLB image range"))?,
+                .ok_or_else(|| invalid("Invalid glTF image range"))?,
             gltf::image::Source::Uri { uri, .. } => {
-                let data = uri
-                    .strip_prefix("data:image/")
-                    .and_then(|s| s.split_once(";base64,"))
-                    .ok_or_else(|| invalid("Expected an embedded GLB image"))?
-                    .1;
-                decoded = base64::engine::general_purpose::STANDARD
-                    .decode(data)
-                    .map_err(invalid)?;
+                decoded = self.resources.read(uri)?;
                 &decoded
             }
         };
@@ -202,10 +290,10 @@ impl Import<'_> {
         world: DMat4,
         info: Option<gltf::texture::Info>,
     ) -> io::Result<()> {
-        let reader = primitive.reader(|_| Some(self.blob));
+        let reader = primitive.reader(|buffer| Some(&self.buffers[buffer.index()]));
         let points: Vec<_> = reader
             .read_positions()
-            .ok_or_else(|| invalid("Missing GLB positions"))?
+            .ok_or_else(|| invalid("Missing glTF positions"))?
             .map(|p| world.transform_point3(DVec3::from(p.map(f64::from))) * 1000.)
             .collect();
         let normal_matrix = world.inverse().transpose();
@@ -235,7 +323,7 @@ impl Import<'_> {
                 .unwrap_or(info.tex_coord());
             let values = reader
                 .read_tex_coords(set)
-                .ok_or_else(|| invalid("Missing GLB texture coordinates"))?;
+                .ok_or_else(|| invalid("Missing glTF texture coordinates"))?;
             let matrix = transform.map(|t| {
                 Affine2::from_scale_angle_translation(
                     t.scale().into(),
@@ -257,15 +345,15 @@ impl Import<'_> {
             || colors.as_ref().is_some_and(|v| v.len() != points.len())
             || uv.as_ref().is_some_and(|v| v.len() != points.len())
         {
-            return Err(invalid("Invalid GLB vertex attributes"));
+            return Err(invalid("Invalid glTF vertex attributes"));
         }
         let indices: Vec<_> = match reader.read_indices() {
             Some(values) => values.into_u32().collect(),
             None if primitive.indices().is_none() => (0..points.len() as u32).collect(),
-            None => return Err(invalid("Invalid GLB index buffer")),
+            None => return Err(invalid("Invalid glTF index buffer")),
         };
         if primitive.mode() == Mode::Triangles && !indices.len().is_multiple_of(3) {
-            return Err(invalid("Incomplete GLB triangle"));
+            return Err(invalid("Incomplete glTF triangle"));
         }
         let mirrored = world.determinant() < 0.;
         let mut remap = vec![u32::MAX; points.len()];
@@ -289,7 +377,7 @@ impl Import<'_> {
                 ids.swap(1, 2);
             }
             if ids.iter().any(|&id| id >= points.len()) {
-                return Err(invalid("GLB index out of bounds"));
+                return Err(invalid("glTF index out of bounds"));
             }
             let [a, b, c] = ids.map(|id| points[id]);
             let Some(face) = (b - a).cross(c - a).try_normalize() else {
@@ -355,7 +443,11 @@ fn mirrored_instances_keep_winding_uvs_and_material_ranges() {
     let data = [0f32, 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 1.];
     let mesh = import(
         json.as_bytes(),
-        bytemuck::cast_slice(&data),
+        Some(bytemuck::cast_slice(&data)),
+        Resources {
+            directory: Path::new("."),
+            dependencies: &mut HashSet::new(),
+        },
         0,
         &false.into(),
     )
@@ -367,4 +459,45 @@ fn mirrored_instances_keep_winding_uvs_and_material_ranges() {
     assert_eq!(mesh.textures.images.len(), 1);
     assert_eq!(mesh.textures.ranges[2].indices, 6..9);
     assert_eq!(&mesh.textures.uv[7..10], &[[0., 1.], [1., 0.], [0., 0.]]);
+}
+
+#[test]
+fn resources_stay_inside_the_model_folder_and_track_missing_files() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("facet-gltf-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    fs::create_dir(dir.join("data"))?;
+    fs::write(dir.join("data/a b.bin"), b"abc")?;
+    std::os::unix::fs::symlink(dir.join("data"), dir.join("link"))?;
+    let mut dependencies = HashSet::new();
+    let mut resources = Resources {
+        directory: &dir,
+        dependencies: &mut dependencies,
+    };
+    assert_eq!(resources.read("./data/a%20b.bin")?, b"abc");
+    assert_eq!(
+        resources.read("data:application/octet-stream;base64,YWJj")?,
+        b"abc"
+    );
+    for uri in [
+        "link/a%20b.bin",
+        "%2e%2e/file",
+        "/file",
+        "https://example.org/file",
+    ] {
+        assert!(resources.read(uri).is_err());
+    }
+    assert_eq!(
+        resources.read("missing.bin").unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    let canonical = dir.canonicalize()?;
+    fs::remove_dir_all(dir)?;
+    assert_eq!(
+        dependencies,
+        HashSet::from([
+            canonical.join("data/a b.bin"),
+            canonical.join("missing.bin")
+        ])
+    );
+    Ok(())
 }

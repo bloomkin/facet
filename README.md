@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  A lightweight DXF, GLB, STL, STEP and SolidWorks viewer for macOS.
+  A lightweight DXF, glTF, STL, STEP and SolidWorks viewer for macOS.
 </p>
 
 ## Install
@@ -23,10 +23,10 @@ To open models from Terminal, choose **Facet → Install Command Line Tool…**.
 ## Features
 
 - **CAD and mesh formats** — Opens STL (ASCII and binary), STEP solids and assemblies, SolidWorks parts and assemblies (`.sldprt`, `.sldasm`), and 2D DXF profiles.
-- **Binary glTF** — Inspect static GLB scenes with named parts, vertex colors, and embedded PNG or JPEG base-color textures. Materials render as opaque under Facet’s lighting.
+- **glTF** — Inspect static `.glb` and `.gltf` scenes with named parts, vertex colors, and PNG or JPEG base-color textures. Buffers and images can be embedded or stored in the model folder and its subfolders. Materials render as opaque under Facet’s lighting.
 - **Fluid navigation** — Orbit, roll, pan, and zoom around the cursor with mouse or trackpad, snap to standard views or any face, and switch between perspective and orthographic projection.
 - **Assembly and layer inspection** — Browse component trees and DXF layers to select, hide, or isolate parts and inspect dimensions, statistics, and properties.
 - **Display controls** — Switch between solid, solid with edges, and wireframe modes, toggle the grid and axes, and customize model and background colors.
-- **Finder previews** — Generates Finder thumbnails and interactive Quick Look previews for all supported formats.
-- **Live reload** — Reloads saved files automatically without resetting your camera.
+- **Finder previews** — Generates Finder thumbnails and interactive Quick Look previews for all supported formats. macOS may restrict access to external files in Finder previews.
+- **Live reload** — Reloads saved models and referenced glTF buffers and textures without resetting your camera.
 - **Multi-window workflow** — Open each model in its own window via **⌘O**, drag-and-drop, or the `facet` CLI.

@@ -6,7 +6,13 @@ pub use vertices::{Indices, Vertices};
 use glam::{DVec3, Vec3};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{fs::File, io, path::Path, sync::Arc};
+use std::{
+    collections::HashSet,
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const DEFAULT_COLOR: [f32; 3] = [0.61, 0.74, 0.87];
 
@@ -110,6 +116,15 @@ impl Mesh {
     }
 
     pub fn load(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::Result<Self> {
+        Self::load_tracked(path, vertex_capacity, cancelled, &mut HashSet::new())
+    }
+
+    pub fn load_tracked(
+        path: &Path,
+        vertex_capacity: usize,
+        cancelled: &AtomicBool,
+        dependencies: &mut HashSet<PathBuf>,
+    ) -> io::Result<Self> {
         check_cancelled(cancelled)?;
         let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
         match extension.to_str() {
@@ -117,12 +132,14 @@ impl Mesh {
                 crate::step::read(File::open(path)?, vertex_capacity, cancelled)
             }
             Some("sldprt" | "sldasm") => crate::solidworks::read(path, vertex_capacity, cancelled),
-            Some("glb") => crate::glb::read(path, vertex_capacity, cancelled),
+            Some("glb" | "gltf") => {
+                crate::gltf::read(path, vertex_capacity, cancelled, dependencies)
+            }
             Some("dxf") => crate::drawing::read(path, vertex_capacity, cancelled),
             Some("stl") => stl::read(&mut File::open(path)?, cancelled),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Expected a DXF, GLB, STL, STEP, STP, SLDPRT or SLDASM file",
+                "Expected a DXF, GLB, glTF, STL, STEP, STP, SLDPRT or SLDASM file",
             )),
         }
     }

@@ -113,6 +113,18 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>Open CASCADE BRep model</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.opencascade.brep</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>SolidWorks assembly</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
@@ -194,6 +206,7 @@
 				<array>
 					<string>step</string>
 					<string>stp</string>
+					<string>stpz</string>
 				</array>
 				<key>public.mime-type</key>
 				<string>model/step</string>
@@ -213,6 +226,25 @@
 			<dict>
 				<key>public.filename-extension</key>
 				<string>sldprt</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.opencascade.brep</string>
+			<key>UTTypeDescription</key>
+			<string>Open CASCADE BRep model</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.3d-content</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>brep</string>
+					<string>brp</string>
+				</array>
 			</dict>
 		</dict>
 		<dict>

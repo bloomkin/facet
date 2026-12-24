@@ -131,6 +131,10 @@ impl Mesh {
             Some("step" | "stp") => {
                 crate::step::read(File::open(path)?, vertex_capacity, cancelled)
             }
+            Some("stpz") => crate::step::read_stpz(File::open(path)?, vertex_capacity, cancelled),
+            Some("brep" | "brp") => {
+                crate::step::read_brep(File::open(path)?, vertex_capacity, cancelled)
+            }
             Some("sldprt" | "sldasm") => crate::solidworks::read(path, vertex_capacity, cancelled),
             Some("glb" | "gltf") => {
                 crate::gltf::read(path, vertex_capacity, cancelled, dependencies)
@@ -139,7 +143,7 @@ impl Mesh {
             Some("stl") => stl::read(&mut File::open(path)?, cancelled),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Expected a DXF, GLB, glTF, STL, STEP, STP, SLDPRT or SLDASM file",
+                "Expected a BREP, DXF, GLB, glTF, SLDASM, SLDPRT, STEP, STL, STP or STPZ file",
             )),
         }
     }

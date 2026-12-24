@@ -11,6 +11,33 @@ pub fn read(
 ) -> io::Result<Mesh> {
     let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     let solids = Solid::read_step(&mut input, Default::default()).map_err(invalid)?;
+    tessellate(solids, vertex_capacity, cancelled)
+}
+
+pub fn read_stpz(
+    input: impl io::Read,
+    vertex_capacity: usize,
+    cancelled: &AtomicBool,
+) -> io::Result<Mesh> {
+    read(flate2::read::GzDecoder::new(input), vertex_capacity, cancelled)
+}
+
+pub fn read_brep(
+    mut input: impl io::Read,
+    vertex_capacity: usize,
+    cancelled: &AtomicBool,
+) -> io::Result<Mesh> {
+    let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
+    let solids = Solid::read_brep(&mut input).map_err(invalid)?;
+    tessellate(solids, vertex_capacity, cancelled)
+}
+
+fn tessellate(
+    solids: Vec<Solid>,
+    vertex_capacity: usize,
+    cancelled: &AtomicBool,
+) -> io::Result<Mesh> {
+    let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     check_cancelled(cancelled)?;
     let mut builder = MeshBuilder::with_capacity(vertex_capacity)?;
     let mesh = |solid: &Solid| {

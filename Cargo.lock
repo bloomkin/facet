@@ -558,6 +558,7 @@ dependencies = [
  "bytemuck",
  "cadrum",
  "dxf",
+ "flate2",
  "foldhash",
  "glam",
  "gltf",

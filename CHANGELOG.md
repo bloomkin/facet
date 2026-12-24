@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Open gzip-compressed STEP (`.stpz`) and binary Open CASCADE BRep (`.brep`, `.brp`) models.
+
 ## 0.1.7 — 2026-12-23
 
 ### Added

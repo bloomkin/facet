@@ -2,11 +2,11 @@ use crate::{
     components::Component,
     mesh::{Mesh, MeshBuilder, Units, check_cancelled, pack_color, pack_normal},
 };
+use foldhash::HashMap;
 use glam::{DAffine2, DVec2, DVec3, Vec3};
 use roxmltree::{Document, Node, ParsingOptions};
 use rune::color::extended_srgb_decode;
 use std::{
-    collections::HashMap,
     f64::consts::{FRAC_PI_2, PI, TAU},
     io,
     path::Path,
@@ -22,10 +22,44 @@ fn invalid(message: &str) -> io::Error {
 
 pub fn read(path: &Path, capacity: usize, cancelled: &AtomicBool) -> io::Result<Mesh> {
     let text = std::fs::read_to_string(path)?;
-    convert(&text, capacity, cancelled)
+    let parsed = parse_svg(&text, capacity, cancelled)?;
+    drop(text);
+    parsed.build(cancelled)
 }
 
+#[cfg(test)]
 fn convert(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<Mesh> {
+    parse_svg(text, capacity, cancelled)?.build(cancelled)
+}
+
+struct ParsedSvg {
+    builder: MeshBuilder,
+    units: Units,
+    parts: Vec<Component>,
+    hidden_layers: Vec<usize>,
+    skipped: usize,
+}
+
+impl ParsedSvg {
+    fn build(mut self, cancelled: &AtomicBool) -> io::Result<Mesh> {
+        let mut mesh = self.builder.build(self.units, cancelled, true)?;
+        for part in &mut self.parts {
+            part.update_bounds(&mesh);
+        }
+        if self.hidden_layers.len() == self.parts.len() {
+            self.hidden_layers.clear();
+        }
+        mesh.hidden_layers = self.hidden_layers;
+        mesh.components = self.parts;
+        if self.skipped > 0 {
+            mesh.properties
+                .push(("Skipped elements".into(), self.skipped.to_string()));
+        }
+        Ok(mesh)
+    }
+}
+
+fn parse_svg(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<ParsedSvg> {
     check_cancelled(cancelled)?;
     let doc = Document::parse_with_options(
         text,
@@ -44,11 +78,14 @@ fn convert(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<Me
     // Flip Y because SVG Y points down whereas Facet's 2D view has Y pointing up.
     let root_transform = DAffine2::from_scale(DVec2::new(scale.x, -scale.y));
 
-    let ids: HashMap<&str, Node<'_, '_>> = doc
-        .descendants()
-        .filter(|n| n.is_element())
-        .filter_map(|n| n.attribute("id").filter(|id| !id.is_empty()).map(|id| (id, n)))
-        .collect();
+    let ids: HashMap<&str, Node<'_, '_>> = if text.contains("<use") || text.contains(":use") {
+        doc.descendants()
+            .filter(|n| n.is_element())
+            .filter_map(|n| n.attribute("id").filter(|id| !id.is_empty()).map(|id| (id, n)))
+            .collect()
+    } else {
+        HashMap::default()
+    };
 
     let mut collector = Collector {
         ids,
@@ -61,7 +98,7 @@ fn convert(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<Me
         remaining: 2_000_000,
         cancelled,
     };
-    let root_style = Style::default().inherit(root);
+    let root_style = Style::default().inherit(&InlineStyle::parse(root));
     let base_transform = root_transform * parse_transform(root.attribute("transform"));
     for child in root.children().filter(|n| n.is_element()) {
         collector.visit(
@@ -118,20 +155,13 @@ fn convert(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<Me
     if builder.vertices.is_empty() {
         return Err(invalid("No supported SVG profile geometry"));
     }
-    let mut mesh = builder.build(units, cancelled, true)?;
-    for part in &mut parts {
-        part.update_bounds(&mesh);
-    }
-    if hidden_layers.len() == parts.len() {
-        hidden_layers.clear();
-    }
-    mesh.hidden_layers = hidden_layers;
-    mesh.components = parts;
-    if collector.skipped > 0 {
-        mesh.properties
-            .push(("Skipped elements".into(), collector.skipped.to_string()));
-    }
-    Ok(mesh)
+    Ok(ParsedSvg {
+        builder,
+        units,
+        parts,
+        hidden_layers,
+        skipped: collector.skipped,
+    })
 }
 
 fn unit_to_mm(unit: &str) -> Option<f64> {
@@ -286,19 +316,94 @@ impl Default for Style {
     }
 }
 
+#[derive(Default)]
+struct InlineStyle<'a> {
+    color: Option<&'a str>,
+    stroke: Option<&'a str>,
+    fill: Option<&'a str>,
+    display: Option<&'a str>,
+    visibility: Option<&'a str>,
+}
+
+impl<'a> InlineStyle<'a> {
+    fn parse(node: Node<'a, 'a>) -> Self {
+        let mut inline = Self::default();
+        let mut attr_style = None;
+        for attr in node.attributes() {
+            if attr.namespace().is_some() {
+                continue;
+            }
+            let val = attr.value().trim();
+            if val.is_empty() {
+                continue;
+            }
+            match attr.name() {
+                "style" => attr_style = Some(val),
+                "color" => inline.color = Some(val),
+                "stroke" => inline.stroke = Some(val),
+                "fill" => inline.fill = Some(val),
+                "display" => inline.display = Some(val),
+                "visibility" => inline.visibility = Some(val),
+                _ => {}
+            }
+        }
+        if let Some(style) = attr_style {
+            for decl in style.split(';') {
+                let Some((k, v)) = decl.split_once(':') else {
+                    continue;
+                };
+                let v = v.trim();
+                let v = v.strip_suffix("!important").map(str::trim).unwrap_or(v);
+                if v.is_empty() {
+                    continue;
+                }
+                let k = k.trim();
+                if k.eq_ignore_ascii_case("color") {
+                    inline.color = Some(v);
+                } else if k.eq_ignore_ascii_case("stroke") {
+                    inline.stroke = Some(v);
+                } else if k.eq_ignore_ascii_case("fill") {
+                    inline.fill = Some(v);
+                } else if k.eq_ignore_ascii_case("display") {
+                    inline.display = Some(v);
+                } else if k.eq_ignore_ascii_case("visibility") {
+                    inline.visibility = Some(v);
+                }
+            }
+        }
+        inline
+    }
+
+    fn is_display_none(&self) -> bool {
+        self.display.is_some_and(|v| v.eq_ignore_ascii_case("none"))
+    }
+
+    fn visibility_hidden(&self) -> Option<bool> {
+        self.visibility.and_then(|v| {
+            if v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("collapse") {
+                Some(true)
+            } else if v.eq_ignore_ascii_case("visible") {
+                Some(false)
+            } else {
+                None
+            }
+        })
+    }
+}
+
 impl Style {
-    fn inherit(mut self, node: Node<'_, '_>) -> Self {
-        if let Some(c) = style_prop(node, "color")
+    fn inherit(mut self, inline: &InlineStyle<'_>) -> Self {
+        if let Some(c) = inline.color
             && let Some(Paint::Color(rgb)) = parse_color(c, self.color)
         {
             self.color = rgb;
         }
-        if let Some(s) = style_prop(node, "stroke")
+        if let Some(s) = inline.stroke
             && let Some(paint) = parse_color(s, self.color)
         {
             self.stroke = Some(paint);
         }
-        if let Some(f) = style_prop(node, "fill")
+        if let Some(f) = inline.fill
             && let Some(paint) = parse_color(f, self.color)
         {
             self.fill = Some(paint);
@@ -315,43 +420,6 @@ impl Style {
             },
         }
     }
-}
-
-fn style_prop<'a>(node: Node<'a, 'a>, name: &str) -> Option<&'a str> {
-    if let Some(style) = node.attribute("style") {
-        let mut found = None;
-        for decl in style.split(';') {
-            if let Some((k, v)) = decl.split_once(':')
-                && k.trim().eq_ignore_ascii_case(name)
-            {
-                let v = v.trim();
-                let v = v.strip_suffix("!important").map(str::trim).unwrap_or(v);
-                if !v.is_empty() {
-                    found = Some(v);
-                }
-            }
-        }
-        if found.is_some() {
-            return found;
-        }
-    }
-    node.attribute(name).map(str::trim).filter(|s| !s.is_empty())
-}
-
-fn is_display_none(node: Node<'_, '_>) -> bool {
-    style_prop(node, "display").is_some_and(|v| v.eq_ignore_ascii_case("none"))
-}
-
-fn visibility_state(node: Node<'_, '_>) -> Option<bool> {
-    style_prop(node, "visibility").and_then(|v| {
-        if v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("collapse") {
-            Some(true)
-        } else if v.eq_ignore_ascii_case("visible") {
-            Some(false)
-        } else {
-            None
-        }
-    })
 }
 
 fn decode_srgb(rgb: [f32; 3]) -> [f32; 3] {
@@ -419,8 +487,16 @@ fn parse_color(raw: &str, current: [f32; 3]) -> Option<Paint> {
 }
 
 fn named_color(name: &str) -> Option<[u8; 3]> {
-    let lower = name.to_ascii_lowercase();
-    Some(match lower.as_str() {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 24 || !bytes.is_ascii() {
+        return None;
+    }
+    let mut buf = [0u8; 24];
+    for (dst, &src) in buf.iter_mut().zip(bytes) {
+        *dst = src.to_ascii_lowercase();
+    }
+    let lower = std::str::from_utf8(&buf[..bytes.len()]).ok()?;
+    Some(match lower {
         "black" => [0, 0, 0],
         "white" => [255, 255, 255],
         "red" => [255, 0, 0],
@@ -535,10 +611,11 @@ impl<'a> Collector<'a> {
             _ => {}
         }
 
-        let style = style.inherit(node);
+        let inline = InlineStyle::parse(node);
+        let style = style.inherit(&inline);
         let transform = transform * parse_transform(node.attribute("transform"));
-        let display_none = is_display_none(node);
-        let vis_hidden = visibility_state(node);
+        let display_none = inline.is_display_none();
+        let vis_hidden = inline.visibility_hidden();
 
         match tag {
             "g" => {
@@ -658,7 +735,7 @@ impl<'a> Collector<'a> {
                         } else {
                             DVec2::new(w.unwrap_or(viewport.x), h.unwrap_or(viewport.y))
                         };
-                    let sym_style = style.inherit(target);
+                    let sym_style = style.inherit(&InlineStyle::parse(target));
                     for child in target.children().filter(|n| n.is_element()) {
                         self.visit(
                             child,
@@ -717,23 +794,23 @@ fn parse_transform(raw: Option<&str>) -> DAffine2 {
         let Some(close) = rest.find(')') else {
             break;
         };
-        let args = parse_numbers(&rest[..close]);
+        let (args, len) = parse_transform_args(&rest[..close]);
         s = &rest[close + 1..];
         let next = match name {
-            "matrix" if args.len() >= 6 => DAffine2::from_cols(
+            "matrix" if len >= 6 => DAffine2::from_cols(
                 DVec2::new(args[0], args[1]),
                 DVec2::new(args[2], args[3]),
                 DVec2::new(args[4], args[5]),
             ),
-            "translate" if !args.is_empty() => {
-                DAffine2::from_translation(DVec2::new(args[0], args.get(1).copied().unwrap_or(0.0)))
+            "translate" if len >= 1 => {
+                DAffine2::from_translation(DVec2::new(args[0], if len >= 2 { args[1] } else { 0.0 }))
             }
-            "scale" if !args.is_empty() => {
-                DAffine2::from_scale(DVec2::new(args[0], args.get(1).copied().unwrap_or(args[0])))
+            "scale" if len >= 1 => {
+                DAffine2::from_scale(DVec2::new(args[0], if len >= 2 { args[1] } else { args[0] }))
             }
-            "rotate" if !args.is_empty() => {
+            "rotate" if len >= 1 => {
                 let rad = args[0].to_radians();
-                if args.len() >= 3 {
+                if len >= 3 {
                     let c = DVec2::new(args[1], args[2]);
                     DAffine2::from_translation(c)
                         * DAffine2::from_angle(rad)
@@ -742,12 +819,12 @@ fn parse_transform(raw: Option<&str>) -> DAffine2 {
                     DAffine2::from_angle(rad)
                 }
             }
-            "skewX" if !args.is_empty() => DAffine2::from_cols(
+            "skewX" if len >= 1 => DAffine2::from_cols(
                 DVec2::X,
                 DVec2::new(args[0].to_radians().tan(), 1.0),
                 DVec2::ZERO,
             ),
-            "skewY" if !args.is_empty() => DAffine2::from_cols(
+            "skewY" if len >= 1 => DAffine2::from_cols(
                 DVec2::new(1.0, args[0].to_radians().tan()),
                 DVec2::Y,
                 DVec2::ZERO,
@@ -759,13 +836,17 @@ fn parse_transform(raw: Option<&str>) -> DAffine2 {
     mat
 }
 
-fn parse_numbers(s: &str) -> Vec<f64> {
+fn parse_transform_args(s: &str) -> ([f64; 6], usize) {
     let mut c = Cursor::new(s);
-    let mut out = Vec::new();
-    while let Some(v) = c.next_number() {
-        out.push(v);
+    let mut args = [0.0; 6];
+    let mut len = 0;
+    while len < args.len()
+        && let Some(v) = c.next_number()
+    {
+        args[len] = v;
+        len += 1;
     }
-    out
+    (args, len)
 }
 
 struct Cursor<'a> {
@@ -882,36 +963,49 @@ struct Pen<'a> {
 }
 
 impl Pen<'_> {
-    fn line(&mut self, a: DVec2, b: DVec2) -> io::Result<()> {
+    fn transform_point(&self, p: DVec2) -> io::Result<DVec2> {
+        let p = self.transform.transform_point2(p);
+        if !p.is_finite() {
+            return Err(invalid("Invalid SVG coordinates"));
+        }
+        Ok(p)
+    }
+
+    fn emit_segment(&mut self, a: DVec2, b: DVec2) -> io::Result<()> {
         if a == b {
             return Ok(());
         }
         if self.builder.vertices.len() >= 20_000_000 {
             return Err(invalid("SVG exceeds 10 million line segments"));
         }
-        for p in [a, b] {
-            let p = self.transform.transform_point2(p);
-            if !p.is_finite() {
-                return Err(invalid("Invalid SVG coordinates"));
-            }
-            self.builder
-                .vertex(p.extend(0.0), pack_normal(DVec3::Z), self.color)?;
-        }
+        let normal = pack_normal(DVec3::Z);
+        self.builder.vertex(a.extend(0.0), normal, self.color)?;
+        self.builder.vertex(b.extend(0.0), normal, self.color)?;
         Ok(())
     }
 
+    fn line(&mut self, a: DVec2, b: DVec2) -> io::Result<()> {
+        if a == b {
+            return Ok(());
+        }
+        let ta = self.transform_point(a)?;
+        let tb = self.transform_point(b)?;
+        self.emit_segment(ta, tb)
+    }
+
     fn curve(&mut self, steps: usize, mut point: impl FnMut(f64) -> DVec2) -> io::Result<()> {
-        let mut prev = point(0.0);
+        let mut prev = self.transform_point(point(0.0))?;
+        let inv_steps = 1.0 / steps as f64;
         for i in 1..=steps {
-            let p = point(i as f64 / steps as f64);
-            self.line(prev, p)?;
+            let p = self.transform_point(point(i as f64 * inv_steps))?;
+            self.emit_segment(prev, p)?;
             prev = p;
         }
         Ok(())
     }
 
     fn arc(&mut self, center: DVec2, x: DVec2, y: DVec2, start: f64, sweep: f64) -> io::Result<()> {
-        let steps = (sweep.abs() / TAU * 720.0).ceil().clamp(1.0, 720.0) as usize;
+        let steps = (sweep.abs() / TAU * 128.0).ceil().clamp(1.0, 128.0) as usize;
         self.curve(steps, |t| {
             let (s, c) = (start + t * sweep).sin_cos();
             center + x * c + y * s
@@ -919,14 +1013,24 @@ impl Pen<'_> {
     }
 
     fn quad_bezier(&mut self, p0: DVec2, p1: DVec2, p2: DVec2) -> io::Result<()> {
-        self.curve(32, |t| {
+        let dev = p1 - (p0 + p2) * 0.5;
+        if dev.length_squared() <= 1e-12 * (p2 - p0).length_squared() {
+            return self.line(p0, p2);
+        }
+        self.curve(16, |t| {
             let u = 1.0 - t;
             p0 * (u * u) + p1 * (2.0 * u * t) + p2 * (t * t)
         })
     }
 
     fn cubic_bezier(&mut self, p0: DVec2, p1: DVec2, p2: DVec2, p3: DVec2) -> io::Result<()> {
-        self.curve(48, |t| {
+        let chord_sq = (p3 - p0).length_squared();
+        let d1 = 3.0 * p1 - 2.0 * p0 - p3;
+        let d2 = 3.0 * p2 - p0 - 2.0 * p3;
+        if d1.length_squared().max(d2.length_squared()) <= 1e-12 * chord_sq {
+            return self.line(p0, p3);
+        }
+        self.curve(24, |t| {
             let u = 1.0 - t;
             p0 * (u * u * u) + p1 * (3.0 * u * u * t) + p2 * (3.0 * u * t * t) + p3 * (t * t * t)
         })
@@ -1050,13 +1154,15 @@ impl Pen<'_> {
         let Some(first) = c.next_vec2() else {
             return Ok(());
         };
-        let mut prev = first;
+        let first_t = self.transform_point(first)?;
+        let mut prev_t = first_t;
         while let Some(p) = c.next_vec2() {
-            self.line(prev, p)?;
-            prev = p;
+            let curr_t = self.transform_point(p)?;
+            self.emit_segment(prev_t, curr_t)?;
+            prev_t = curr_t;
         }
         if closed {
-            self.line(prev, first)?;
+            self.emit_segment(prev_t, first_t)?;
         }
         Ok(())
     }
@@ -1076,13 +1182,13 @@ impl Pen<'_> {
 
         if rx == 0.0 || ry == 0.0 {
             let corners = [
-                DVec2::new(x, y),
-                DVec2::new(x + w, y),
-                DVec2::new(x + w, y + h),
-                DVec2::new(x, y + h),
+                self.transform_point(DVec2::new(x, y))?,
+                self.transform_point(DVec2::new(x + w, y))?,
+                self.transform_point(DVec2::new(x + w, y + h))?,
+                self.transform_point(DVec2::new(x, y + h))?,
             ];
             for i in 0..4 {
-                self.line(corners[i], corners[(i + 1) % 4])?;
+                self.emit_segment(corners[i], corners[(i + 1) % 4])?;
             }
             return Ok(());
         }

@@ -67,72 +67,89 @@ impl Scalar {
         !matches!(self, Self::F32 | Self::F64)
     }
 
-    fn read_binary_f64(self, input: &mut impl Read, big_endian: bool) -> io::Result<f64> {
-        Ok(match self {
-            Self::I8 => f64::from(read_bytes::<1>(input)?[0] as i8),
-            Self::U8 => f64::from(read_bytes::<1>(input)?[0]),
+    #[inline]
+    fn decode_f64(self, bytes: &[u8], big_endian: bool) -> f64 {
+        match self {
+            Self::I8 => f64::from(bytes[0] as i8),
+            Self::U8 => f64::from(bytes[0]),
             Self::I16 => f64::from(if big_endian {
-                i16::from_be_bytes(read_bytes(input)?)
+                i16::from_be_bytes(bytes[..2].try_into().unwrap())
             } else {
-                i16::from_le_bytes(read_bytes(input)?)
+                i16::from_le_bytes(bytes[..2].try_into().unwrap())
             }),
             Self::U16 => f64::from(if big_endian {
-                u16::from_be_bytes(read_bytes(input)?)
+                u16::from_be_bytes(bytes[..2].try_into().unwrap())
             } else {
-                u16::from_le_bytes(read_bytes(input)?)
+                u16::from_le_bytes(bytes[..2].try_into().unwrap())
             }),
             Self::I32 => f64::from(if big_endian {
-                i32::from_be_bytes(read_bytes(input)?)
+                i32::from_be_bytes(bytes[..4].try_into().unwrap())
             } else {
-                i32::from_le_bytes(read_bytes(input)?)
+                i32::from_le_bytes(bytes[..4].try_into().unwrap())
             }),
             Self::U32 => f64::from(if big_endian {
-                u32::from_be_bytes(read_bytes(input)?)
+                u32::from_be_bytes(bytes[..4].try_into().unwrap())
             } else {
-                u32::from_le_bytes(read_bytes(input)?)
+                u32::from_le_bytes(bytes[..4].try_into().unwrap())
             }),
             Self::F32 => f64::from(if big_endian {
-                f32::from_be_bytes(read_bytes(input)?)
+                f32::from_be_bytes(bytes[..4].try_into().unwrap())
             } else {
-                f32::from_le_bytes(read_bytes(input)?)
+                f32::from_le_bytes(bytes[..4].try_into().unwrap())
             }),
             Self::F64 => {
                 if big_endian {
-                    f64::from_be_bytes(read_bytes(input)?)
+                    f64::from_be_bytes(bytes[..8].try_into().unwrap())
                 } else {
-                    f64::from_le_bytes(read_bytes(input)?)
+                    f64::from_le_bytes(bytes[..8].try_into().unwrap())
                 }
             }
-        })
+        }
     }
 
-    fn read_binary_usize(self, input: &mut impl Read, big_endian: bool) -> io::Result<usize> {
+    #[inline]
+    fn decode_usize(self, bytes: &[u8], big_endian: bool) -> io::Result<usize> {
         let value = match self {
-            Self::I8 => i64::from(read_bytes::<1>(input)?[0] as i8),
-            Self::U8 => i64::from(read_bytes::<1>(input)?[0]),
+            Self::I8 => i64::from(bytes[0] as i8),
+            Self::U8 => i64::from(bytes[0]),
             Self::I16 => i64::from(if big_endian {
-                i16::from_be_bytes(read_bytes(input)?)
+                i16::from_be_bytes(bytes[..2].try_into().unwrap())
             } else {
-                i16::from_le_bytes(read_bytes(input)?)
+                i16::from_le_bytes(bytes[..2].try_into().unwrap())
             }),
             Self::U16 => i64::from(if big_endian {
-                u16::from_be_bytes(read_bytes(input)?)
+                u16::from_be_bytes(bytes[..2].try_into().unwrap())
             } else {
-                u16::from_le_bytes(read_bytes(input)?)
+                u16::from_le_bytes(bytes[..2].try_into().unwrap())
             }),
             Self::I32 => i64::from(if big_endian {
-                i32::from_be_bytes(read_bytes(input)?)
+                i32::from_be_bytes(bytes[..4].try_into().unwrap())
             } else {
-                i32::from_le_bytes(read_bytes(input)?)
+                i32::from_le_bytes(bytes[..4].try_into().unwrap())
             }),
             Self::U32 => i64::from(if big_endian {
-                u32::from_be_bytes(read_bytes(input)?)
+                u32::from_be_bytes(bytes[..4].try_into().unwrap())
             } else {
-                u32::from_le_bytes(read_bytes(input)?)
+                u32::from_le_bytes(bytes[..4].try_into().unwrap())
             }),
             Self::F32 | Self::F64 => return Err(invalid("Expected integer PLY property")),
         };
         usize::try_from(value).map_err(|_| invalid("Negative PLY index or count"))
+    }
+
+    fn read_binary_f64(self, input: &mut impl Read, big_endian: bool) -> io::Result<f64> {
+        let mut buf = [0u8; 8];
+        input.read_exact(&mut buf[..self.size()])?;
+        Ok(self.decode_f64(&buf, big_endian))
+    }
+
+    fn read_binary_usize(self, input: &mut impl Read, big_endian: bool) -> io::Result<usize> {
+        if !self.is_int() {
+            return Err(invalid("Expected integer PLY property"));
+        }
+        let mut buf = [0u8; 8];
+        input.read_exact(&mut buf[..self.size()])?;
+        self.decode_usize(&buf, big_endian)
     }
 
     fn normalize_color(self, value: f64) -> io::Result<f32> {
@@ -168,12 +185,6 @@ struct Element {
 struct Header {
     format: Format,
     elements: Vec<Element>,
-}
-
-fn read_bytes<const N: usize>(input: &mut impl Read) -> io::Result<[u8; N]> {
-    let mut buf = [0u8; N];
-    input.read_exact(&mut buf)?;
-    Ok(buf)
 }
 
 fn skip_bytes(input: &mut impl Read, mut count: usize, cancelled: &AtomicBool) -> io::Result<()> {
@@ -345,6 +356,13 @@ enum VertexProp {
     Skip(PropertyKind),
 }
 
+struct FixedVertexLayout {
+    stride: usize,
+    pos: [(usize, Scalar); 3],
+    norm: Option<[(usize, Scalar); 3]>,
+    color: Option<[(usize, Scalar); 3]>,
+}
+
 struct VertexLayout {
     props: Vec<VertexProp>,
     has_normals: bool,
@@ -384,6 +402,64 @@ impl VertexLayout {
             has_normals,
             has_colors,
         })
+    }
+
+    fn fixed_binary_layout(&self) -> io::Result<Option<FixedVertexLayout>> {
+        let mut offset = 0usize;
+        let mut pos = [(0usize, Scalar::F32); 3];
+        let mut norm = [(0usize, Scalar::F32); 3];
+        let mut color = [(0usize, Scalar::U8); 3];
+        for &prop in &self.props {
+            let size = match prop {
+                VertexProp::X(s) => {
+                    pos[0] = (offset, s);
+                    s.size()
+                }
+                VertexProp::Y(s) => {
+                    pos[1] = (offset, s);
+                    s.size()
+                }
+                VertexProp::Z(s) => {
+                    pos[2] = (offset, s);
+                    s.size()
+                }
+                VertexProp::Nx(s) => {
+                    norm[0] = (offset, s);
+                    s.size()
+                }
+                VertexProp::Ny(s) => {
+                    norm[1] = (offset, s);
+                    s.size()
+                }
+                VertexProp::Nz(s) => {
+                    norm[2] = (offset, s);
+                    s.size()
+                }
+                VertexProp::R(s) => {
+                    color[0] = (offset, s);
+                    s.size()
+                }
+                VertexProp::G(s) => {
+                    color[1] = (offset, s);
+                    s.size()
+                }
+                VertexProp::B(s) => {
+                    color[2] = (offset, s);
+                    s.size()
+                }
+                VertexProp::Skip(PropertyKind::Scalar(s)) => s.size(),
+                VertexProp::Skip(PropertyKind::List { .. }) => return Ok(None),
+            };
+            offset = offset
+                .checked_add(size)
+                .ok_or_else(|| invalid("PLY vertex stride overflow"))?;
+        }
+        Ok(Some(FixedVertexLayout {
+            stride: offset,
+            pos,
+            norm: self.has_normals.then_some(norm),
+            color: self.has_colors.then_some(color),
+        }))
     }
 }
 
@@ -448,13 +524,91 @@ fn read_vertices(
     cancelled: &AtomicBool,
 ) -> io::Result<VertexData> {
     let layout = VertexLayout::from_element(element)?;
-    let cap = element.count.min(65_536);
+    let cap = element.count.min(4_000_000);
     let mut positions = Vec::with_capacity(cap);
     let mut normals = Vec::with_capacity(if layout.has_normals { cap } else { 0 });
     let mut colors = Vec::with_capacity(if layout.has_colors { cap } else { 0 });
-    let mut line = String::new();
     let big_endian = format == Format::BinaryBigEndian;
 
+    if format != Format::Ascii
+        && let Some(fixed) = layout.fixed_binary_layout()?
+    {
+        const VERTEX_CHUNK: usize = 4096;
+        let chunk_verts = (256 * 1024 / fixed.stride.max(1)).clamp(1, VERTEX_CHUNK);
+        let mut buf = vec![0u8; chunk_verts.min(element.count) * fixed.stride];
+        let mut remaining = element.count;
+
+        while remaining > 0 {
+            check_cancelled(cancelled)?;
+            let n = remaining.min(chunk_verts);
+            let bytes = &mut buf[..n * fixed.stride];
+            input.read_exact(bytes)?;
+            for record in bytes.chunks_exact(fixed.stride) {
+                let point = DVec3::new(
+                    fixed.pos[0]
+                        .1
+                        .decode_f64(&record[fixed.pos[0].0..], big_endian),
+                    fixed.pos[1]
+                        .1
+                        .decode_f64(&record[fixed.pos[1].0..], big_endian),
+                    fixed.pos[2]
+                        .1
+                        .decode_f64(&record[fixed.pos[2].0..], big_endian),
+                );
+                if !point.is_finite() {
+                    return Err(invalid("Non-finite PLY vertex coordinate"));
+                }
+                positions.push(point);
+
+                if let Some(norm_props) = fixed.norm {
+                    let n = DVec3::new(
+                        norm_props[0]
+                            .1
+                            .decode_f64(&record[norm_props[0].0..], big_endian),
+                        norm_props[1]
+                            .1
+                            .decode_f64(&record[norm_props[1].0..], big_endian),
+                        norm_props[2]
+                            .1
+                            .decode_f64(&record[norm_props[2].0..], big_endian),
+                    );
+                    if !n.is_finite() {
+                        return Err(invalid("Non-finite PLY vertex normal"));
+                    }
+                    normals.push(n.try_normalize().map(pack_normal));
+                }
+                if let Some(color_props) = fixed.color {
+                    let rgb = [
+                        color_props[0].1.normalize_color(
+                            color_props[0]
+                                .1
+                                .decode_f64(&record[color_props[0].0..], big_endian),
+                        )?,
+                        color_props[1].1.normalize_color(
+                            color_props[1]
+                                .1
+                                .decode_f64(&record[color_props[1].0..], big_endian),
+                        )?,
+                        color_props[2].1.normalize_color(
+                            color_props[2]
+                                .1
+                                .decode_f64(&record[color_props[2].0..], big_endian),
+                        )?,
+                    ];
+                    colors.push(pack_srgb(rgb));
+                }
+            }
+            remaining -= n;
+        }
+
+        return Ok(VertexData {
+            positions,
+            normals,
+            colors,
+        });
+    }
+
+    let mut line = String::new();
     for i in 0..element.count {
         if i % 4096 == 0 {
             check_cancelled(cancelled)?;
@@ -617,6 +771,7 @@ fn emit_face(
     builder: &mut MeshBuilder,
     vertices: &VertexData,
     remap: &mut [(u32, [u16; 4])],
+    poly_points: &mut Vec<DVec3>,
     face_verts: &[usize],
     face_color: Option<[u16; 4]>,
 ) -> io::Result<()> {
@@ -631,10 +786,8 @@ fn emit_face(
     let default_color = pack_color(None);
     let has_normals = !vertices.normals.is_empty();
     let has_vertex_colors = !vertices.colors.is_empty();
-    let poly_points: Vec<DVec3> = face_verts.iter().map(|&i| vertices.positions[i]).collect();
 
-    crate::mesh::triangulate_polygon_with(&poly_points, |[a_i, b_i, c_i]| {
-        let ids = [face_verts[a_i], face_verts[b_i], face_verts[c_i]];
+    let mut emit_tri = |ids: [usize; 3]| -> io::Result<()> {
         let [a, b, c] = ids.map(|i| vertices.positions[i]);
         let Some(flat) = (b - a).cross(c - a).try_normalize() else {
             return Ok(());
@@ -669,7 +822,29 @@ fn emit_face(
             }
         }
         Ok(())
-    })?;
+    };
+
+    match *face_verts {
+        [v0, v1, v2] => emit_tri([v0, v1, v2])?,
+        [v0, v1, v2, v3] => {
+            let quad = [
+                vertices.positions[v0],
+                vertices.positions[v1],
+                vertices.positions[v2],
+                vertices.positions[v3],
+            ];
+            crate::mesh::triangulate_polygon_with(&quad, |[a_i, b_i, c_i]| {
+                emit_tri([face_verts[a_i], face_verts[b_i], face_verts[c_i]])
+            })?;
+        }
+        _ => {
+            poly_points.clear();
+            poly_points.extend(face_verts.iter().map(|&i| vertices.positions[i]));
+            crate::mesh::triangulate_polygon_with(poly_points, |[a_i, b_i, c_i]| {
+                emit_tri([face_verts[a_i], face_verts[b_i], face_verts[c_i]])
+            })?;
+        }
+    }
     Ok(())
 }
 
@@ -682,6 +857,7 @@ fn read_faces(
 ) -> io::Result<()> {
     let layout = FaceLayout::from_element(element)?;
     let mut face_verts = Vec::new();
+    let mut list_buf = Vec::new();
     let mut line = String::new();
     let big_endian = format == Format::BinaryBigEndian;
 
@@ -732,9 +908,16 @@ fn read_faces(
                         if n > MAX_FACE_VERTICES {
                             return Err(invalid("PLY face has too many vertices"));
                         }
+                        let item_size = item.size();
+                        let byte_len = n * item_size;
+                        if list_buf.len() < byte_len {
+                            list_buf.resize(byte_len, 0);
+                        }
+                        let bytes = &mut list_buf[..byte_len];
+                        input.read_exact(bytes)?;
                         face_verts.reserve(n);
-                        for _ in 0..n {
-                            face_verts.push(item.read_binary_usize(input, big_endian)?);
+                        for chunk in bytes.chunks_exact(item_size) {
+                            face_verts.push(item.decode_usize(chunk, big_endian)?);
                         }
                     }
                     FaceProp::R(s) => {
@@ -811,6 +994,7 @@ fn read_from(mut input: impl BufRead, capacity: usize, cancelled: &AtomicBool) -
     let mut vertices: Option<VertexData> = None;
     let mut remap: Vec<(u32, [u16; 4])> = Vec::new();
     let mut deferred_faces: Vec<(Vec<usize>, Option<[u16; 4]>)> = Vec::new();
+    let mut poly_points: Vec<DVec3> = Vec::new();
 
     for elem in &header.elements[..=last_needed] {
         check_cancelled(cancelled)?;
@@ -825,7 +1009,14 @@ fn read_from(mut input: impl BufRead, capacity: usize, cancelled: &AtomicBool) -
             "face" => {
                 if let Some(verts) = vertices.as_ref() {
                     read_faces(&mut input, header.format, elem, cancelled, |ids, color| {
-                        emit_face(&mut builder, verts, &mut remap, ids, color)
+                        emit_face(
+                            &mut builder,
+                            verts,
+                            &mut remap,
+                            &mut poly_points,
+                            ids,
+                            color,
+                        )
                     })?;
                 } else {
                     read_faces(&mut input, header.format, elem, cancelled, |ids, color| {
@@ -843,9 +1034,23 @@ fn read_from(mut input: impl BufRead, capacity: usize, cancelled: &AtomicBool) -
             if i % 4096 == 0 {
                 check_cancelled(cancelled)?;
             }
-            emit_face(&mut builder, verts, &mut remap, ids, *color)?;
+            emit_face(
+                &mut builder,
+                verts,
+                &mut remap,
+                &mut poly_points,
+                ids,
+                *color,
+            )?;
         }
     }
+
+    drop(poly_points);
+    drop(deferred_faces);
+    drop(remap);
+    drop(vertices);
+    drop(input);
+    drop(header);
 
     builder.finish(Units::Unspecified, cancelled)
 }

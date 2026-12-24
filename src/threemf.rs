@@ -3,9 +3,9 @@ use crate::{
     mesh::{Mesh, MeshBuilder, Units, check_cancelled, pack_color, pack_normal},
 };
 use flate2::read::DeflateDecoder;
+use foldhash::HashMap;
 use glam::{DMat4, DVec3, DVec4};
 use std::{
-    collections::HashMap,
     fs,
     io::{self, Read},
     path::Path,
@@ -17,6 +17,7 @@ const MAX_COMPONENT_DEPTH: usize = 64;
 const MAX_INSTANCES: usize = 100_000;
 const MAX_TRIANGLES: usize = 20_000_000;
 const DEFAULT_MODEL_PATH: &str = "3d/3dmodel.model";
+const NONE_INDEX: u32 = u32::MAX;
 
 fn invalid(message: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
@@ -33,7 +34,7 @@ fn read_bytes(bytes: &[u8], capacity: usize, cancelled: &AtomicBool) -> io::Resu
     let root_path = find_root_model(&mut archive, cancelled)?;
     let mut loader = ModelLoader {
         archive,
-        models: HashMap::new(),
+        models: HashMap::default(),
     };
     loader.load(&root_path, cancelled)?;
 
@@ -52,6 +53,7 @@ fn read_bytes(bytes: &[u8], capacity: usize, cancelled: &AtomicBool) -> io::Resu
         instances: 0,
         triangles: 0,
         visiting: Vec::new(),
+        transformed: Vec::new(),
     };
 
     for item in &build_items {
@@ -74,12 +76,23 @@ fn read_bytes(bytes: &[u8], capacity: usize, cancelled: &AtomicBool) -> io::Resu
         )?;
     }
 
-    let mut mesh = emitter.builder.finish(Units::Millimeters, cancelled)?;
-    if emitter.components.len() > 1 || emitter.any_named {
-        for part in &mut emitter.components {
+    let SceneEmitter {
+        loader,
+        builder,
+        mut components,
+        any_named,
+        transformed,
+        ..
+    } = emitter;
+    drop(loader);
+    drop(transformed);
+
+    let mut mesh = builder.finish(Units::Millimeters, cancelled)?;
+    if components.len() > 1 || any_named {
+        for part in &mut components {
             part.update_bounds(&mesh);
         }
-        mesh.components = emitter.components;
+        mesh.components = components;
     }
     mesh.properties = properties;
     Ok(mesh)
@@ -135,7 +148,7 @@ impl<'a> ZipArchive<'a> {
             .filter(|&end| end <= data.len())
             .ok_or_else(|| invalid("Truncated ZIP central directory"))?;
 
-        let mut entries = HashMap::new();
+        let mut entries = HashMap::default();
         let mut cursor = cd_start;
         for _ in 0..count {
             if cursor >= cd_end {
@@ -245,7 +258,7 @@ impl<'a> ZipArchive<'a> {
                     usize::try_from(uncompressed_size)
                         .unwrap_or(0)
                         .min(self.remaining_budget)
-                        .min(4 * 1024 * 1024),
+                        .min(64 * 1024 * 1024),
                 );
                 let mut buf = [0u8; 64 * 1024];
                 loop {
@@ -414,8 +427,8 @@ struct MeshData {
 
 struct Triangle {
     v: [u32; 3],
-    pid: Option<u32>,
-    p: [Option<usize>; 3],
+    pid: u32,
+    p: [u32; 3],
 }
 
 struct ComponentRef {
@@ -478,8 +491,8 @@ fn parse_model(xml: &str, cancelled: &AtomicBool) -> io::Result<ModelFile> {
     };
 
     let mut properties = Vec::new();
-    let mut materials = HashMap::new();
-    let mut objects = HashMap::new();
+    let mut materials = HashMap::default();
+    let mut objects = HashMap::default();
     let mut build = Vec::new();
 
     for child in root.children().filter(|n| n.is_element()) {
@@ -625,10 +638,10 @@ fn parse_mesh(node: roxmltree::Node, cancelled: &AtomicBool) -> io::Result<MeshD
                         .ok_or_else(|| invalid("3MF <triangle> missing v2"))?;
                     let v3 = parse_u32_attr(t, "v3")?
                         .ok_or_else(|| invalid("3MF <triangle> missing v3"))?;
-                    let pid = parse_u32_attr(t, "pid")?;
-                    let p1 = parse_usize_attr(t, "p1")?;
-                    let p2 = parse_usize_attr(t, "p2")?.or(p1);
-                    let p3 = parse_usize_attr(t, "p3")?.or(p1);
+                    let pid = parse_u32_attr(t, "pid")?.unwrap_or(NONE_INDEX);
+                    let p1 = parse_u32_attr(t, "p1")?.unwrap_or(NONE_INDEX);
+                    let p2 = parse_u32_attr(t, "p2")?.unwrap_or(p1);
+                    let p3 = parse_u32_attr(t, "p3")?.unwrap_or(p1);
                     triangles.push(Triangle {
                         v: [v1, v2, v3],
                         pid,
@@ -799,6 +812,7 @@ struct SceneEmitter<'a> {
     instances: usize,
     triangles: usize,
     visiting: Vec<(String, u32)>,
+    transformed: Vec<DVec3>,
 }
 
 impl SceneEmitter<'_> {
@@ -861,45 +875,62 @@ impl SceneEmitter<'_> {
                 if self.triangles > MAX_TRIANGLES {
                     Err(invalid("3MF scene exceeds maximum triangle count"))
                 } else {
+                    self.transformed.clear();
+                    self.transformed.reserve(mesh.vertices.len());
+                    for (i, &v) in mesh.vertices.iter().enumerate() {
+                        if i & 4095 == 0 {
+                            check_cancelled(self.cancelled)?;
+                        }
+                        let p = transform.transform_point3(DVec3::from_array(v));
+                        if !p.is_finite() {
+                            return Err(invalid("Non-finite transformed 3MF vertex"));
+                        }
+                        self.transformed.push(p);
+                    }
+
                     let start = self.builder.vertices.len() as u32;
-                    let default_color = object
+                    let object_mat_group = object
                         .pid
+                        .and_then(|id| model.materials.get(&id))
+                        .map(Vec::as_slice);
+                    let default_color = object_mat_group
                         .zip(object.pindex)
-                        .and_then(|(pid, idx)| model.materials.get(&pid)?.get(idx).copied())
+                        .and_then(|(group, idx)| group.get(idx).copied())
                         .unwrap_or_else(|| pack_color(None));
                     let mirrored = transform.determinant() < 0.0;
+                    let verts = self.transformed.as_slice();
+                    let n_verts = verts.len();
 
                     for (i, tri) in mesh.triangles.iter().enumerate() {
                         if i & 4095 == 0 {
                             check_cancelled(self.cancelled)?;
                         }
                         let [i0, i1, i2] = tri.v.map(|idx| idx as usize);
-                        let p0 = *mesh
-                            .vertices
-                            .get(i0)
-                            .ok_or_else(|| invalid("3MF triangle vertex index out of bounds"))?;
-                        let p1 = *mesh
-                            .vertices
-                            .get(i1)
-                            .ok_or_else(|| invalid("3MF triangle vertex index out of bounds"))?;
-                        let p2 = *mesh
-                            .vertices
-                            .get(i2)
-                            .ok_or_else(|| invalid("3MF triangle vertex index out of bounds"))?;
-
-                        let a = transform.transform_point3(DVec3::from_array(p0));
-                        let b = transform.transform_point3(DVec3::from_array(p1));
-                        let c = transform.transform_point3(DVec3::from_array(p2));
-                        if !(a.is_finite() && b.is_finite() && c.is_finite()) {
-                            return Err(invalid("Non-finite transformed 3MF vertex"));
+                        if i0 >= n_verts || i1 >= n_verts || i2 >= n_verts {
+                            return Err(invalid("3MF triangle vertex index out of bounds"));
                         }
+                        let a = verts[i0];
+                        let b = verts[i1];
+                        let c = verts[i2];
 
-                        let pid = tri.pid.or(object.pid);
-                        let lookup = |idx: Option<usize>| -> [u16; 4] {
-                            idx.and_then(|k| model.materials.get(&pid?)?.get(k).copied())
-                                .unwrap_or(default_color)
+                        let mat_group = if tri.pid != NONE_INDEX {
+                            model.materials.get(&tri.pid).map(Vec::as_slice)
+                        } else {
+                            object_mat_group
                         };
-                        let [c0, c1, c2] = [lookup(tri.p[0]), lookup(tri.p[1]), lookup(tri.p[2])];
+                        let [c0, c1, c2] = match mat_group {
+                            Some(group) if tri.p != [NONE_INDEX; 3] => {
+                                let lookup = |idx: u32| -> [u16; 4] {
+                                    if idx != NONE_INDEX {
+                                        group.get(idx as usize).copied().unwrap_or(default_color)
+                                    } else {
+                                        default_color
+                                    }
+                                };
+                                [lookup(tri.p[0]), lookup(tri.p[1]), lookup(tri.p[2])]
+                            }
+                            _ => [default_color; 3],
+                        };
 
                         // Flip winding for negative-determinant transforms so normals remain outward.
                         let (pts, cols) = if mirrored {

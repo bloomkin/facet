@@ -5,12 +5,13 @@ use crate::{
         pack_normal,
     },
 };
+use foldhash::HashMap;
 use glam::DVec3;
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 use std::{
-    collections::{HashMap, HashSet},
-    fs,
-    io::{self, Read},
+    collections::HashSet,
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Read},
     os::unix::fs::OpenOptionsExt,
     path::{Component as PathComponent, Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -26,21 +27,23 @@ pub fn read(
     cancelled: &AtomicBool,
     dependencies: &mut HashSet<PathBuf>,
 ) -> io::Result<Mesh> {
-    let bytes = fs::read(path)?;
+    let file = File::open(path)?;
     check_cancelled(cancelled)?;
     let resources = Resources {
         directory: path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new(".")),
+        canonical_dir: None,
         dependencies,
     };
-    let text = String::from_utf8_lossy(&bytes);
-    import(&text, resources, capacity, cancelled)
+    let reader = BufReader::with_capacity(64 * 1024, file);
+    import(reader, resources, capacity, cancelled)
 }
 
 struct Resources<'a> {
     directory: &'a Path,
+    canonical_dir: Option<PathBuf>,
     dependencies: &'a mut HashSet<PathBuf>,
 }
 
@@ -64,7 +67,11 @@ impl Resources<'_> {
 
     fn read(&mut self, name: &str) -> io::Result<Vec<u8>> {
         let relative = Self::normalize(name)?;
-        let path = self.directory.canonicalize()?.join(relative);
+        let base = match &self.canonical_dir {
+            Some(dir) => dir,
+            None => self.canonical_dir.insert(self.directory.canonicalize()?),
+        };
+        let path = base.join(relative);
         // Reject links in every component at open time, including on an atomic replacement.
         let mut file = fs::OpenOptions::new()
             .read(true)
@@ -120,10 +127,12 @@ struct Import<'a> {
     current_diffuse: Option<[f32; 3]>,
     current_texture: Option<usize>,
     remap: HashMap<(usize, Option<usize>, usize), u32>,
+    corners: Vec<(usize, Option<usize>, Option<usize>)>,
+    poly_points: Vec<DVec3>,
 }
 
 fn import(
-    text: &str,
+    mut reader: impl BufRead,
     resources: Resources,
     capacity: usize,
     cancelled: &AtomicBool,
@@ -136,8 +145,8 @@ fn import(
         vertex_colors: None,
         normals: Vec::new(),
         texcoords: Vec::new(),
-        materials: HashMap::new(),
-        loaded_textures: HashMap::new(),
+        materials: HashMap::default(),
+        loaded_textures: HashMap::default(),
         decoded_pixels: 0,
         textures: Textures::default(),
         components: Vec::new(),
@@ -150,14 +159,28 @@ fn import(
         current_material: None,
         current_diffuse: None,
         current_texture: None,
-        remap: HashMap::new(),
+        remap: HashMap::default(),
+        corners: Vec::new(),
+        poly_points: Vec::new(),
     };
 
-    let text = text.trim_start_matches('\u{feff}');
-    for (line_idx, raw) in text.lines().enumerate() {
+    let mut buf = Vec::new();
+    let mut line_idx: usize = 0;
+    loop {
         if line_idx % 4096 == 0 {
             check_cancelled(cancelled)?;
         }
+        buf.clear();
+        if reader.read_until(b'\n', &mut buf)? == 0 {
+            break;
+        }
+        let decoded = String::from_utf8_lossy(&buf);
+        let raw = if line_idx == 0 {
+            decoded.trim_start_matches('\u{feff}')
+        } else {
+            decoded.as_ref()
+        };
+        line_idx += 1;
         let line = raw.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
             continue;
@@ -192,16 +215,27 @@ fn import(
     }
 
     state.finish_component();
-    let mut mesh = state.builder.finish(Units::Unspecified, cancelled)?;
-    if state.has_named_group || state.components.len() > 1 {
-        for part in &mut state.components {
+    drop(buf);
+    drop(reader);
+    let (builder, mut textures, mut components, has_named_group) = {
+        let state = state;
+        (
+            state.builder,
+            state.textures,
+            state.components,
+            state.has_named_group,
+        )
+    };
+    let mut mesh = builder.finish(Units::Unspecified, cancelled)?;
+    if has_named_group || components.len() > 1 {
+        for part in &mut components {
             part.update_bounds(&mesh);
         }
-        mesh.components = state.components;
+        mesh.components = components;
     }
-    if state.textures.ranges.iter().any(|r| r.texture.is_some()) {
-        state.textures.uv.resize(mesh.vertices.len(), [0.; 2]);
-        mesh.textures = state.textures;
+    if textures.ranges.iter().any(|r| r.texture.is_some()) {
+        textures.uv.resize(mesh.vertices.len(), [0.; 2]);
+        mesh.textures = textures;
     }
     Ok(mesh)
 }
@@ -268,62 +302,31 @@ impl Import<'_> {
     }
 
     fn parse_face(&mut self, rest: &str) -> io::Result<()> {
-        let mut corners = Vec::new();
+        self.corners.clear();
         for token in rest.split_whitespace() {
-            corners.push(self.parse_corner(token)?);
+            let corner = self.parse_corner(token)?;
+            self.corners.push(corner);
         }
-        if corners.len() < 3 {
+        if self.corners.len() < 3 {
             return Ok(());
         }
         let range_start = self.builder.indices.len() as u32;
-        let poly_points: Vec<DVec3> = corners.iter().map(|&(v, _, _)| self.positions[v]).collect();
-        crate::mesh::triangulate_polygon_with(&poly_points, |[a_i, b_i, c_i]| {
-            let tri = [corners[a_i], corners[b_i], corners[c_i]];
-            let [a, b, c] = tri.map(|(v, _, _)| self.positions[v]);
-            let Some(face_normal) = (b - a).cross(c - a).try_normalize() else {
-                return Ok(());
-            };
-            for (v, vt, vn) in tri {
-                let normal = vn.map(|idx| self.normals[idx]).filter(|n| *n != DVec3::ZERO);
-                let index = if let (Some(vn_idx), Some(_)) = (vn, normal)
-                    && let Some(&existing) = self.remap.get(&(v, vt, vn_idx))
-                {
-                    existing
-                } else {
-                    let vertex_color = self.vertex_colors.as_ref().and_then(|c| c[v]);
-                    let material_color = match (self.current_diffuse, self.current_texture.is_some())
-                    {
-                        (Some(kd), _) => Some(kd),
-                        (None, true) => Some([1.0, 1.0, 1.0]),
-                        (None, false) => None,
-                    };
-                    let color = match (vertex_color, material_color) {
-                        (Some(vc), Some(mc)) => {
-                            Some([vc[0] * mc[0], vc[1] * mc[1], vc[2] * mc[2]])
-                        }
-                        (Some(vc), None) => Some(vc),
-                        (None, mc) => mc,
-                    };
-                    let id = self.builder.vertex(
-                        self.positions[v],
-                        pack_normal(normal.unwrap_or(face_normal)),
-                        pack_color(color),
-                    )?;
-                    if let (Some(vn_idx), Some(_)) = (vn, normal) {
-                        self.remap.insert((v, vt, vn_idx), id);
-                    }
-                    if self.current_texture.is_some() {
-                        self.textures.uv.resize(id as usize, [0.; 2]);
-                        self.textures
-                            .uv
-                            .push(vt.map_or([0.; 2], |idx| self.texcoords[idx]));
-                    }
-                    id
-                };
-                self.builder.indices.push(index)?;
-            }
-            Ok(())
-        })?;
+        if self.corners.len() == 3 {
+            let tri = [self.corners[0], self.corners[1], self.corners[2]];
+            self.emit_triangle(tri)?;
+        } else {
+            self.poly_points.clear();
+            self.poly_points
+                .extend(self.corners.iter().map(|&(v, _, _)| self.positions[v]));
+            let corners = std::mem::take(&mut self.corners);
+            let poly_points = std::mem::take(&mut self.poly_points);
+            let result = crate::mesh::triangulate_polygon_with(&poly_points, |[a_i, b_i, c_i]| {
+                self.emit_triangle([corners[a_i], corners[b_i], corners[c_i]])
+            });
+            self.corners = corners;
+            self.poly_points = poly_points;
+            result?;
+        }
         let range_end = self.builder.indices.len() as u32;
         if range_start != range_end {
             if let Some(last) = self.textures.ranges.last_mut()
@@ -344,6 +347,50 @@ impl Import<'_> {
             {
                 self.part_details.push(("Material".into(), mat.clone()));
             }
+        }
+        Ok(())
+    }
+
+    fn emit_triangle(&mut self, tri: [(usize, Option<usize>, Option<usize>); 3]) -> io::Result<()> {
+        let [a, b, c] = tri.map(|(v, _, _)| self.positions[v]);
+        let Some(face_normal) = (b - a).cross(c - a).try_normalize() else {
+            return Ok(());
+        };
+        for (v, vt, vn) in tri {
+            let normal = vn.map(|idx| self.normals[idx]).filter(|n| *n != DVec3::ZERO);
+            let index = if let (Some(vn_idx), Some(_)) = (vn, normal)
+                && let Some(&existing) = self.remap.get(&(v, vt, vn_idx))
+            {
+                existing
+            } else {
+                let vertex_color = self.vertex_colors.as_ref().and_then(|c| c[v]);
+                let material_color = match (self.current_diffuse, self.current_texture.is_some()) {
+                    (Some(kd), _) => Some(kd),
+                    (None, true) => Some([1.0, 1.0, 1.0]),
+                    (None, false) => None,
+                };
+                let color = match (vertex_color, material_color) {
+                    (Some(vc), Some(mc)) => Some([vc[0] * mc[0], vc[1] * mc[1], vc[2] * mc[2]]),
+                    (Some(vc), None) => Some(vc),
+                    (None, mc) => mc,
+                };
+                let id = self.builder.vertex(
+                    self.positions[v],
+                    pack_normal(normal.unwrap_or(face_normal)),
+                    pack_color(color),
+                )?;
+                if let (Some(vn_idx), Some(_)) = (vn, normal) {
+                    self.remap.insert((v, vt, vn_idx), id);
+                }
+                if self.current_texture.is_some() {
+                    self.textures.uv.resize(id as usize, [0.; 2]);
+                    self.textures
+                        .uv
+                        .push(vt.map_or([0.; 2], |idx| self.texcoords[idx]));
+                }
+                id
+            };
+            self.builder.indices.push(index)?;
         }
         Ok(())
     }
@@ -525,19 +572,18 @@ impl Import<'_> {
             Err(err) => return Err(err),
         };
         let mut reader = image::ImageReader::new(io::Cursor::new(&bytes)).with_guessed_format()?;
+        let format = reader.format();
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(16384);
         limits.max_image_height = Some(16384);
-        reader.limits(limits);
+        reader.limits(limits.clone());
         let (width, height) = reader.into_dimensions().map_err(invalid)?;
         let pixel_count = u64::from(width) * u64::from(height);
         if self.decoded_pixels.saturating_add(pixel_count) > MAX_TEXTURE_PIXELS {
             return Err(invalid("OBJ textures exceed maximum decoded pixel budget"));
         }
-        let mut reader = image::ImageReader::new(io::Cursor::new(&bytes)).with_guessed_format()?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(16384);
-        limits.max_image_height = Some(16384);
+        let format = format.ok_or_else(|| invalid("Unsupported OBJ texture format"))?;
+        let mut reader = image::ImageReader::with_format(io::Cursor::new(&bytes), format);
         reader.limits(limits);
         let pixels = reader.decode().map_err(invalid)?.into_rgba8();
         self.decoded_pixels += pixel_count;
@@ -759,6 +805,7 @@ fn resources_stay_inside_model_folder_and_track_missing_files() -> io::Result<()
     let mut dependencies = HashSet::new();
     let mut resources = Resources {
         directory: &dir,
+        canonical_dir: None,
         dependencies: &mut dependencies,
     };
     assert_eq!(resources.read(r"tex\a b.png")?, b"png");

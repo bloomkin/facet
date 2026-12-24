@@ -633,11 +633,11 @@ fn emit_face(
     let has_vertex_colors = !vertices.colors.is_empty();
     let poly_points: Vec<DVec3> = face_verts.iter().map(|&i| vertices.positions[i]).collect();
 
-    for [a_i, b_i, c_i] in crate::mesh::triangulate_polygon(&poly_points) {
+    crate::mesh::triangulate_polygon_with(&poly_points, |[a_i, b_i, c_i]| {
         let ids = [face_verts[a_i], face_verts[b_i], face_verts[c_i]];
         let [a, b, c] = ids.map(|i| vertices.positions[i]);
         let Some(flat) = (b - a).cross(c - a).try_normalize() else {
-            continue;
+            return Ok(());
         };
         let flat_packed = pack_normal(flat);
         for i in ids {
@@ -668,7 +668,8 @@ fn emit_face(
                 builder.vertex(vertices.positions[i], flat_packed, color)?;
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(())
 }
 

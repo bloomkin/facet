@@ -277,11 +277,11 @@ impl Import<'_> {
         }
         let range_start = self.builder.indices.len() as u32;
         let poly_points: Vec<DVec3> = corners.iter().map(|&(v, _, _)| self.positions[v]).collect();
-        for [a_i, b_i, c_i] in crate::mesh::triangulate_polygon(&poly_points) {
+        crate::mesh::triangulate_polygon_with(&poly_points, |[a_i, b_i, c_i]| {
             let tri = [corners[a_i], corners[b_i], corners[c_i]];
             let [a, b, c] = tri.map(|(v, _, _)| self.positions[v]);
             let Some(face_normal) = (b - a).cross(c - a).try_normalize() else {
-                continue;
+                return Ok(());
             };
             for (v, vt, vn) in tri {
                 let normal = vn.map(|idx| self.normals[idx]).filter(|n| *n != DVec3::ZERO);
@@ -322,7 +322,8 @@ impl Import<'_> {
                 };
                 self.builder.indices.push(index)?;
             }
-        }
+            Ok(())
+        })?;
         let range_end = self.builder.indices.len() as u32;
         if range_start != range_end {
             if let Some(last) = self.textures.ranges.last_mut()

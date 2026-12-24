@@ -1,5 +1,7 @@
+use rayon::prelude::*;
 use std::{
     ffi::{CStr, c_char, c_void},
+    fs::File,
     os::unix::ffi::OsStrExt,
     path::Path,
     sync::atomic::AtomicBool,
@@ -36,27 +38,49 @@ unsafe extern "C" fn facet_load_mesh(
     std::panic::catch_unwind(|| {
         // The extension supplies a NUL-terminated file system representation.
         let path = std::ffi::OsStr::from_bytes(unsafe { CStr::from_ptr(path) }.to_bytes());
-        let Ok(mesh) = crate::mesh::Mesh::load(Path::new(path), 0, &AtomicBool::new(false)) else {
+        let Ok(mesh) = crate::mesh::Mesh::load_for_quicklook(Path::new(path), &AtomicBool::new(false))
+        else {
             return false;
         };
-        let mut vertices = Vec::with_capacity(mesh.vertices.len() * 10);
-        let visible = crate::components::Inspection::initial(&mesh);
-        let mut append = |vertex: &crate::mesh::Vertex| {
-            vertices.extend(vertex.position);
-            vertices.extend(vertex.normal().to_array());
-            vertices.extend(vertex.color.map(|v| f32::from(v) / 65535.));
+        let unpack = |v: &crate::mesh::Vertex| -> [f32; 10] {
+            const INV_N: f32 = 1.0 / i16::MAX as f32;
+            const INV_C: f32 = 1.0 / u16::MAX as f32;
+            [
+                v.position[0],
+                v.position[1],
+                v.position[2],
+                f32::from(v.normal[0]) * INV_N,
+                f32::from(v.normal[1]) * INV_N,
+                f32::from(v.normal[2]) * INV_N,
+                f32::from(v.color[0]) * INV_C,
+                f32::from(v.color[1]) * INV_C,
+                f32::from(v.color[2]) * INV_C,
+                f32::from(v.color[3]) * INV_C,
+            ]
         };
-        if mesh.info.segments > 0 {
+        let vertices: Vec<[f32; 10]> = if mesh.info.segments > 0 {
+            let visible = crate::components::Inspection::initial(&mesh);
+            let total: usize = mesh
+                .components
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| visible.visible(i))
+                .map(|(_, l)| (l.vertices.end - l.vertices.start) as usize)
+                .sum();
+            let mut out = Vec::with_capacity(total);
             for (i, layer) in mesh.components.iter().enumerate() {
                 if visible.visible(i) {
-                    mesh.vertices[layer.vertices.start as usize..layer.vertices.end as usize]
-                        .iter()
-                        .for_each(&mut append);
+                    out.extend(
+                        mesh.vertices[layer.vertices.start as usize..layer.vertices.end as usize]
+                            .iter()
+                            .map(unpack),
+                    );
                 }
             }
+            out
         } else {
-            mesh.vertices.iter().for_each(append);
-        }
+            mesh.vertices.par_iter().map(unpack).collect()
+        };
         let surfaces: Vec<_> = mesh
             .textures
             .ranges
@@ -75,8 +99,8 @@ unsafe extern "C" fn facet_load_mesh(
             .collect();
         receive(
             context,
-            vertices.as_ptr(),
-            vertices.len() / 10,
+            vertices.as_ptr().cast(),
+            vertices.len(),
             mesh.indices.as_ptr(),
             mesh.indices.len(),
             mesh.textures.uv.as_ptr().cast(),
@@ -97,7 +121,10 @@ unsafe extern "C" fn facet_solidworks_preview(
 ) -> bool {
     std::panic::catch_unwind(|| {
         let path = std::ffi::OsStr::from_bytes(unsafe { CStr::from_ptr(path) }.to_bytes());
-        let Ok(data) = std::fs::read(path) else {
+        let Ok(file) = File::open(path) else {
+            return false;
+        };
+        let Ok(data) = (unsafe { memmap2::Mmap::map(&file) }) else {
             return false;
         };
         let Ok(png) = sldw_core::Document::open(&data).and_then(|doc| doc.content("PreviewPNG"))

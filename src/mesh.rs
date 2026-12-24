@@ -5,6 +5,7 @@ pub use vertices::{Indices, Vertices};
 
 use glam::{DVec3, Vec3};
 use rayon::prelude::*;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::HashSet,
@@ -13,6 +14,10 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+thread_local! {
+    static SKIP_BVH: Cell<bool> = const { Cell::new(false) };
+}
 
 const DEFAULT_COLOR: [f32; 3] = [0.61, 0.74, 0.87];
 
@@ -86,7 +91,7 @@ pub struct Mesh {
     pub info: MeshInfo,
     pub min_z: f32,
     bvh: obvhs::bvh2::Bvh2,
-    face_starts: Vec<usize>,
+    face_starts: Vec<u32>,
 }
 
 pub fn triangle_indices(indices: &[u32], triangle: usize) -> [u32; 3] {
@@ -117,6 +122,17 @@ impl Mesh {
 
     pub fn load(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::Result<Self> {
         Self::load_tracked(path, vertex_capacity, cancelled, &mut HashSet::new())
+    }
+
+    pub fn load_for_quicklook(path: &Path, cancelled: &AtomicBool) -> io::Result<Self> {
+        struct Guard(bool);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                SKIP_BVH.set(self.0);
+            }
+        }
+        let _guard = Guard(SKIP_BVH.replace(true));
+        Self::load(path, 0, cancelled)
     }
 
     pub fn load_tracked(
@@ -159,7 +175,7 @@ pub struct MeshBuilder {
     origin: Option<DVec3>,
     min: DVec3,
     max: DVec3,
-    face_starts: Vec<usize>,
+    face_starts: Vec<u32>,
 }
 
 pub(crate) fn pack_normal(normal: DVec3) -> [i16; 4] {
@@ -176,14 +192,52 @@ pub(crate) fn pack_color(color: Option<[f32; 3]>) -> [u16; 4] {
         .to_array()
 }
 
-/// Triangulates a simple (possibly concave) 3D polygon into index triples.
-pub(crate) fn triangulate_polygon(points: &[DVec3]) -> Vec<[usize; 3]> {
+/// Triangulates a simple (possibly concave) 3D polygon into index triples without
+/// allocating for triangles or quads.
+pub(crate) fn triangulate_polygon_with(
+    points: &[DVec3],
+    mut emit: impl FnMut([usize; 3]) -> io::Result<()>,
+) -> io::Result<()> {
     let n = points.len();
     if n < 3 {
-        return Vec::new();
+        return Ok(());
     }
     if n == 3 {
-        return vec![[0, 1, 2]];
+        return emit([0, 1, 2]);
+    }
+    if n == 4 {
+        // Check if any vertex is reflex by comparing corner cross products against the
+        // Newell normal; if a vertex is reflex, split along its diagonal.
+        let mut normal = DVec3::ZERO;
+        for i in 0..4 {
+            let a = points[i];
+            let b = points[(i + 1) & 3];
+            normal.x += (a.y - b.y) * (a.z + b.z);
+            normal.y += (a.z - b.z) * (a.x + b.x);
+            normal.z += (a.x - b.x) * (a.y + b.y);
+        }
+        let mut reflex = None;
+        for i in 0..4 {
+            let prev = points[(i + 3) & 3];
+            let curr = points[i];
+            let next = points[(i + 1) & 3];
+            if (curr - prev).cross(next - curr).dot(normal) < 0.0 {
+                reflex = Some(i);
+                break;
+            }
+        }
+        let split_13 = match reflex {
+            Some(1 | 3) => true,
+            Some(0 | 2) => false,
+            _ => points[1].distance_squared(points[3]) < points[0].distance_squared(points[2]),
+        };
+        return if split_13 {
+            emit([1, 2, 3])?;
+            emit([1, 3, 0])
+        } else {
+            emit([0, 1, 2])?;
+            emit([0, 2, 3])
+        };
     }
     // Newell's method computes a robust polygon normal even for concave faces.
     let mut normal = DVec3::ZERO;
@@ -226,7 +280,6 @@ pub(crate) fn triangulate_polygon(points: &[DVec3]) -> Vec<[usize; 3]> {
     };
 
     let mut poly: Vec<usize> = (0..n).collect();
-    let mut tris = Vec::with_capacity(n - 2);
     let mut guard = n * n;
     while poly.len() > 3 && guard > 0 {
         guard -= 1;
@@ -250,7 +303,7 @@ pub(crate) fn triangulate_polygon(points: &[DVec3]) -> Vec<[usize; 3]> {
                     && point_in_tri(pts2d[idx], a, b, c)
             });
             if !contains_other {
-                tris.push([prev, curr, next]);
+                emit([prev, curr, next])?;
                 poly.remove(i);
                 clipped = true;
                 break;
@@ -261,13 +314,13 @@ pub(crate) fn triangulate_polygon(points: &[DVec3]) -> Vec<[usize; 3]> {
         }
     }
     if poly.len() == 3 {
-        tris.push([poly[0], poly[1], poly[2]]);
+        emit([poly[0], poly[1], poly[2]])?;
     } else if poly.len() > 3 {
         for i in 1..poly.len() - 1 {
-            tris.push([poly[0], poly[i], poly[i + 1]]);
+            emit([poly[0], poly[i], poly[i + 1]])?;
         }
     }
-    tris
+    Ok(())
 }
 
 impl MeshBuilder {
@@ -283,7 +336,7 @@ impl MeshBuilder {
     }
 
     pub fn begin_face(&mut self) {
-        self.face_starts.push(self.indices.len() / 3);
+        self.face_starts.push((self.indices.len() / 3) as u32);
     }
 
     pub fn triangle(&mut self, points: [[f64; 3]; 3]) -> io::Result<()> {
@@ -367,7 +420,7 @@ impl MeshBuilder {
         } else {
             self.indices.len() / 3
         };
-        let bvh = if drawing {
+        let bvh = if drawing || SKIP_BVH.get() {
             Default::default()
         } else {
             picking::index(&vertices, &self.indices, triangles, cancelled)?

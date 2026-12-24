@@ -1,5 +1,6 @@
 use crate::mesh::Mesh;
 use glam::Vec3;
+use rayon::prelude::*;
 use std::{collections::BTreeSet, ops::Range};
 
 pub struct Component {
@@ -167,10 +168,17 @@ impl Inspection {
         }
         let center = (min + max) * 0.5;
         // Match the initial framing without counting empty corners of the box.
-        let radius = visible
-            .flat_map(|part| part.points(mesh))
-            .map(|p| p.distance_squared(center))
-            .fold(0., f32::max)
+        let radius = mesh
+            .components
+            .par_iter()
+            .enumerate()
+            .filter(|(i, _)| self.visible(*i))
+            .map(|(_, part)| {
+                part.points(mesh)
+                    .map(|p| p.distance_squared(center))
+                    .fold(0.0_f32, f32::max)
+            })
+            .reduce(|| 0.0, f32::max)
             .sqrt();
         (center, radius)
     }
@@ -182,27 +190,45 @@ impl Inspection {
         mut draw: impl FnMut(Range<u32>, Range<u32>),
     ) {
         // Metal's instance ID carries the highlight bit for each draw. Keep
-        // unselected geometry in contiguous runs and leave vertex data untouched.
+        // adjacent spans with identical highlight state coalesced into one draw.
+        let mut pending: Option<(Range<u32>, u32)> = None;
+        let mut emit = |span: Range<u32>, highlight: u32| {
+            if span.is_empty() {
+                return;
+            }
+            if let Some((prev, prev_h)) = &mut pending
+                && *prev_h == highlight
+                && prev.end == span.start
+            {
+                prev.end = span.end;
+                return;
+            }
+            if let Some((prev, prev_h)) = pending.replace((span, highlight)) {
+                draw(prev, prev_h..prev_h + 1);
+            }
+        };
         if !self.isolated.is_empty() {
             for &i in &self.isolated {
-                let highlight = u32::from(self.selected.contains(&i));
-                draw(range(i), highlight..highlight + 1);
+                emit(range(i), u32::from(self.selected.contains(&i)));
             }
-            return;
+        } else {
+            let mut start = 0;
+            for &i in self.hidden.union(&self.selected) {
+                let part = range(i);
+                if start < part.start {
+                    emit(start..part.start, 0);
+                }
+                start = part.end;
+                if !self.hidden.contains(&i) {
+                    emit(part, 1);
+                }
+            }
+            if start < count {
+                emit(start..count, 0);
+            }
         }
-        let mut start = 0;
-        for &i in self.hidden.union(&self.selected) {
-            let part = range(i);
-            if start < part.start {
-                draw(start..part.start, 0..1);
-            }
-            start = part.end;
-            if !self.hidden.contains(&i) {
-                draw(part, 1..2);
-            }
-        }
-        if start < count {
-            draw(start..count, 0..1);
+        if let Some((prev, prev_h)) = pending {
+            draw(prev, prev_h..prev_h + 1);
         }
     }
 }

@@ -52,14 +52,19 @@ pub(super) fn index(
         BvhBuildParams::fastest_build(),
         &mut Duration::default(),
     );
+    drop(boxes);
     // Each leaf references one group. Expand it to that group's triangle IDs.
-    for leaf in tree.nodes.iter_mut().filter(|n| n.is_leaf()) {
-        debug_assert_eq!(leaf.prim_count, 1);
-        let start = tree.primitive_indices[leaf.first_index as usize] as usize * LEAF;
-        leaf.first_index = start as u32;
-        leaf.prim_count = LEAF.min(keys.len() - start) as u32;
-    }
-    tree.primitive_indices = keys.iter().map(|&(_, i)| i).collect();
+    let total = keys.len();
+    let prims = &tree.primitive_indices;
+    tree.nodes.par_iter_mut().for_each(|leaf| {
+        if leaf.is_leaf() {
+            debug_assert_eq!(leaf.prim_count, 1);
+            let start = prims[leaf.first_index as usize] as usize * LEAF;
+            leaf.first_index = start as u32;
+            leaf.prim_count = LEAF.min(total - start) as u32;
+        }
+    });
+    tree.primitive_indices = keys.par_iter().map(|&(_, i)| i).collect();
     Ok(tree)
 }
 
@@ -129,12 +134,14 @@ impl Mesh {
         if self.face_starts.is_empty() {
             patch = self.planar_patch(hit);
         } else {
-            let end = self.face_starts.partition_point(|&i| i <= hit.triangle);
-            range = self.face_starts[end - 1]
+            let end = self
+                .face_starts
+                .partition_point(|&i| (i as usize) <= hit.triangle);
+            range = self.face_starts[end - 1] as usize
                 ..self
                     .face_starts
                     .get(end)
-                    .copied()
+                    .map(|&i| i as usize)
                     .unwrap_or(self.info.triangles);
         }
         range.chain(patch).flat_map(move |i| {
@@ -147,16 +154,17 @@ impl Mesh {
     // existing BVH, avoiding a second whole-model adjacency index.
     fn planar_patch(&self, hit: Hit) -> Vec<usize> {
         let triangle = |i| triangle_indices(&self.indices, i).map(|id| &self.vertices[id as usize]);
-        let mut seen = vec![0_u8; self.info.triangles];
-        seen[hit.triangle] = 0b111;
+        let mut seen = foldhash::HashMap::<usize, u8>::default();
+        seen.insert(hit.triangle, 0b111);
         let mut patch = vec![hit.triangle];
         let mut cursor = 0;
         while cursor < patch.len() {
             let current = patch[cursor];
             let tri = triangle(current);
+            let mask = seen[&current];
             cursor += 1;
             for k in 0..3 {
-                if seen[current] & (1 << k) == 0 {
+                if mask & (1 << k) == 0 {
                     continue;
                 }
                 let a = tri[k].position;
@@ -166,20 +174,21 @@ impl Mesh {
                     let leaf = &bvh.nodes[node as usize];
                     for j in leaf.first_index..leaf.first_index + leaf.prim_count {
                         let i = bvh.primitive_indices[j as usize] as usize;
+                        if seen.contains_key(&i) {
+                            continue;
+                        }
                         let other = triangle(i);
-                        if seen[i] == 0
-                            && let Some(edge) = (0..3).find(|&j| {
-                                let p = other[j].position;
-                                let q = other[(j + 1) % 3].position;
-                                (p == a && q == b) || (p == b && q == a)
-                            })
-                            && other[0].normal().dot(hit.normal).abs() > 0.99999
+                        if let Some(edge) = (0..3).find(|&j| {
+                            let p = other[j].position;
+                            let q = other[(j + 1) % 3].position;
+                            (p == a && q == b) || (p == b && q == a)
+                        }) && other[0].normal().dot(hit.normal).abs() > 0.99999
                             && other.iter().all(|v| {
                                 (Vec3::from(v.position) - hit.point).dot(hit.normal).abs() < 1e-5
                             })
                         {
                             // The shared edge was just queried, including any non-manifold neighbors.
-                            seen[i] = 0b111 ^ (1 << edge);
+                            seen.insert(i, 0b111 ^ (1 << edge));
                             patch.push(i);
                         }
                     }

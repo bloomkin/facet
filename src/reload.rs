@@ -87,7 +87,7 @@ impl Viewer {
             Ok(mesh) => {
                 source.error = None;
                 if mesh.info.segments > 0 && !mesh.properties.is_empty() {
-                    tx.set_title(format!("{name} — Partial DXF · See Layers"));
+                    tx.set_title(format!("{name} — Partial drawing · See Layers"));
                 } else {
                     tx.set_title(name);
                 }

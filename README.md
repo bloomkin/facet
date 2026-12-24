@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  A lightweight DXF, glTF, STL, STEP and SolidWorks viewer for macOS.
+  A lightweight CAD, mesh, and 2D profile viewer for macOS.
 </p>
 
 ## Install
@@ -22,7 +22,7 @@ To open models from Terminal, choose **Facet → Install Command Line Tool…**.
 
 ## Features
 
-- **CAD and mesh formats** — Opens STL (ASCII and binary), OBJ (with `.mtl` colors and textures), 3MF, PLY (ASCII and binary), STEP (`.step`, `.stp`, `.stpz`), binary Open CASCADE BRep (`.brep`, `.brp`), SolidWorks parts and assemblies (`.sldprt`, `.sldasm`), and 2D DXF profiles.
+- **CAD and mesh formats** — Opens STL (ASCII and binary), OBJ (with `.mtl` colors and textures), 3MF, PLY (ASCII and binary), STEP (`.step`, `.stp`, `.stpz`), binary Open CASCADE BRep (`.brep`, `.brp`), SolidWorks parts and assemblies (`.sldprt`, `.sldasm`), and 2D DXF and SVG profiles.
 - **glTF** — Inspect static `.glb` and `.gltf` scenes with named parts, vertex colors, and PNG or JPEG base-color textures. Buffers and images can be embedded or stored in the model folder and its subfolders. Materials render as opaque under Facet’s lighting.
 - **Fluid navigation** — Orbit, roll, pan, and zoom around the cursor with mouse or trackpad, snap to standard views or any face, and switch between perspective and orthographic projection.
 - **Assembly and layer inspection** — Browse component trees and DXF layers to select, hide, or isolate parts and inspect dimensions, statistics, and properties.

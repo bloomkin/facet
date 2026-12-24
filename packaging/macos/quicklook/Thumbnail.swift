@@ -9,7 +9,7 @@ final class Thumbnail: QLThumbnailProvider {
             let side = min(request.maximumSize.width, request.maximumSize.height)
             let image: NSImage
             switch request.fileURL.pathExtension.lowercased() {
-            case "dxf":
+            case "dxf", "svg":
                 let drawing = try Drawing(url: request.fileURL)
                 handler(QLThumbnailReply(contextSize: request.maximumSize, drawing: { context in
                     // Quick Look allocates the bitmap in pixels, including the display scale.

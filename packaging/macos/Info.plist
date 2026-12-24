@@ -113,6 +113,18 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>SVG drawing</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.svg-image</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>Wavefront OBJ model</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>

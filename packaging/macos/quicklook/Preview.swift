@@ -21,7 +21,7 @@ final class Preview: NSViewController, QLPreviewingController {
         canvas.scene = nil
         drawing.removeFromSuperview()
         drawing.profile = nil
-        if url.pathExtension.lowercased() == "dxf" {
+        if ["dxf", "svg"].contains(url.pathExtension.lowercased()) {
             DispatchQueue.global(qos: .userInitiated).async {
                 let result = Result { try Drawing(url: url) }
                 DispatchQueue.main.async {

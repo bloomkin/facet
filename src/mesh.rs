@@ -143,10 +143,11 @@ impl Mesh {
             Some("3mf") => crate::threemf::read(path, vertex_capacity, cancelled),
             Some("ply") => crate::ply::read(path, vertex_capacity, cancelled),
             Some("dxf") => crate::drawing::read(path, vertex_capacity, cancelled),
+            Some("svg") => crate::svg::read(path, vertex_capacity, cancelled),
             Some("stl") => stl::read(&mut File::open(path)?, cancelled),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Expected a 3MF, BREP, DXF, GLB, glTF, OBJ, PLY, SLDASM, SLDPRT, STEP, STL, STP or STPZ file",
+                "Expected a 3MF, BREP, DXF, GLB, glTF, OBJ, PLY, SLDASM, SLDPRT, STEP, STL, STP, STPZ or SVG file",
             )),
         }
     }
@@ -234,7 +235,7 @@ impl MeshBuilder {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 if drawing {
-                    "No supported DXF profile geometry"
+                    "No supported 2D profile geometry"
                 } else {
                     "No usable triangles"
                 },

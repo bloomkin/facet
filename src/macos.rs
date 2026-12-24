@@ -56,7 +56,7 @@ pub fn choose_files(tx: &mut Tx) {
         "CAD Files",
         &[
             "3mf", "brep", "brp", "dxf", "glb", "gltf", "obj", "ply", "sldasm", "sldprt", "step",
-            "stl", "stp", "stpz",
+            "stl", "stp", "stpz", "svg",
         ],
     );
     tx.open_files(options, |viewer, result, tx| {

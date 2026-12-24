@@ -7,4 +7,5 @@ mod ply;
 mod quicklook;
 mod solidworks;
 mod step;
+mod svg;
 mod threemf;

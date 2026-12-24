@@ -26,20 +26,25 @@ impl Materials {
             usage: gpu::BufferUsages::VERTEX,
         });
         let layout = pipelines.textured.get_bind_group_layout(1);
-        let mut groups = Vec::new();
-        let mut generator = gpu::MipmapGenerator::new(device);
+        let mut groups = Vec::with_capacity(textures.images.len());
+        let mut generator: Option<gpu::MipmapGenerator> = None;
+        let mut samplers: foldhash::HashMap<_, gpu::Sampler> = Default::default();
         for image in &textures.images {
-            let mut desc = metal::texture(
+            let mip_level_count = if matches!(image.min, Some(Nearest | Linear)) {
+                1
+            } else {
+                image.pixels.width().max(image.pixels.height()).ilog2() + 1
+            };
+            let mut usage = gpu::TextureUsages::TEXTURE_BINDING | gpu::TextureUsages::COPY_DST;
+            if mip_level_count > 1 {
+                usage |= gpu::TextureUsages::RENDER_ATTACHMENT;
+            }
+            let desc = metal::texture(
                 image.pixels.dimensions(),
                 gpu::TextureFormat::Rgba8UnormSrgb,
-                1,
-                gpu::TextureUsages::TEXTURE_BINDING
-                    | gpu::TextureUsages::COPY_DST
-                    | gpu::TextureUsages::RENDER_ATTACHMENT,
+                mip_level_count,
+                usage,
             );
-            if !matches!(image.min, Some(Nearest | Linear)) {
-                desc.mip_level_count = image.pixels.width().max(image.pixels.height()).ilog2() + 1;
-            }
             let texture = device.create_texture(&desc);
             queue.write_texture(
                 texture.as_image_copy(),
@@ -52,6 +57,7 @@ impl Materials {
             );
             if desc.mip_level_count > 1 {
                 generator
+                    .get_or_insert_with(|| gpu::MipmapGenerator::new(device))
                     .generate(encoder, &texture)
                     .expect("Generate glTF mipmaps");
             }
@@ -61,32 +67,45 @@ impl Materials {
                 WrappingMode::MirroredRepeat => gpu::AddressMode::MirrorRepeat,
                 WrappingMode::ClampToEdge => gpu::AddressMode::ClampToEdge,
             });
-            let sampler = device.create_sampler(&gpu::SamplerDescriptor {
-                address_mode_u,
-                address_mode_v,
-                mag_filter: if image.mag == Some(MagFilter::Nearest) {
-                    gpu::FilterMode::Nearest
-                } else {
-                    gpu::FilterMode::Linear
-                },
-                min_filter: if matches!(
-                    image.min,
-                    Some(Nearest | NearestMipmapLinear | NearestMipmapNearest)
-                ) {
-                    gpu::FilterMode::Nearest
-                } else {
-                    gpu::FilterMode::Linear
-                },
-                mipmap_filter: if matches!(
-                    image.min,
-                    Some(NearestMipmapNearest | LinearMipmapNearest)
-                ) {
-                    gpu::MipmapFilterMode::Nearest
-                } else {
-                    gpu::MipmapFilterMode::Linear
-                },
-                ..Default::default()
-            });
+            let mag_filter = if image.mag == Some(MagFilter::Nearest) {
+                gpu::FilterMode::Nearest
+            } else {
+                gpu::FilterMode::Linear
+            };
+            let min_filter = if matches!(
+                image.min,
+                Some(Nearest | NearestMipmapLinear | NearestMipmapNearest)
+            ) {
+                gpu::FilterMode::Nearest
+            } else {
+                gpu::FilterMode::Linear
+            };
+            let mipmap_filter = if matches!(
+                image.min,
+                Some(NearestMipmapNearest | LinearMipmapNearest)
+            ) {
+                gpu::MipmapFilterMode::Nearest
+            } else {
+                gpu::MipmapFilterMode::Linear
+            };
+            let sampler = samplers
+                .entry((
+                    address_mode_u,
+                    address_mode_v,
+                    mag_filter,
+                    min_filter,
+                    mipmap_filter,
+                ))
+                .or_insert_with(|| {
+                    device.create_sampler(&gpu::SamplerDescriptor {
+                        address_mode_u,
+                        address_mode_v,
+                        mag_filter,
+                        min_filter,
+                        mipmap_filter,
+                        ..Default::default()
+                    })
+                });
             groups.push(device.create_bind_group(&gpu::BindGroupDescriptor {
                 label: None,
                 layout: &layout,
@@ -97,7 +116,7 @@ impl Materials {
                     },
                     gpu::BindGroupEntry {
                         binding: 1,
-                        resource: gpu::BindingResource::Sampler(&sampler),
+                        resource: gpu::BindingResource::Sampler(sampler),
                     },
                 ],
             }));
@@ -115,15 +134,24 @@ impl Materials {
     ) {
         // A visible or selected component span can cross material boundaries.
         let first = runs.partition_point(|r| r.indices.end <= range.start);
+        let mut bound: Option<Option<usize>> = None;
         for run in runs[first..]
             .iter()
             .take_while(|r| r.indices.start < range.end)
         {
-            if let Some(id) = run.texture {
-                pass.set_pipeline(&pipelines.textured);
-                pass.set_bind_group(1, &self.groups[id], &[]);
-            } else {
-                pass.set_pipeline(&pipelines.solid);
+            if bound != Some(run.texture) {
+                match run.texture {
+                    Some(id) => {
+                        if !matches!(bound, Some(Some(_))) {
+                            pass.set_pipeline(&pipelines.textured);
+                        }
+                        pass.set_bind_group(1, &self.groups[id], &[]);
+                    }
+                    None => {
+                        pass.set_pipeline(&pipelines.solid);
+                    }
+                }
+                bound = Some(run.texture);
             }
             let span = range.start.max(run.indices.start)..range.end.min(run.indices.end);
             pass.draw_indexed(span, 0, instances.clone());

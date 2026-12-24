@@ -35,7 +35,7 @@ struct Surface {
     float3 position;
     float3 normal;
     float3 color;
-    float highlight;
+    float highlight [[flat]];
     float2 uv;
 };
 
@@ -106,7 +106,7 @@ struct Segment {
 struct Stroke {
     float4 clip [[position]];
     float3 color;
-    float highlight;
+    float highlight [[flat]];
 };
 
 vertex Stroke profile_vertex(Segment edge [[stage_in]], uint id [[vertex_id]], constant Uniforms& camera [[buffer(0)]]) {
@@ -149,8 +149,14 @@ float4 illuminate(Surface surface, constant Uniforms& camera) {
     auto ambient = mix(float3(0.14, 0.15, 0.18), float3(0.32, 0.36, 0.42), n.z * 0.5 + 0.5);
     auto light = ambient + float3(0.62, 0.59, 0.54) * max(dot(n,key),0.0)
                         + float3(0.24, 0.29, 0.36) * max(dot(n,fill),0.0);
-    auto shine = 0.22 * pow(max(dot(n, normalize(key + view)), 0.0), 34.0);
-    auto rim = 0.13 * pow(1.0 - clamp(dot(n, view),0.0,1.0), 3.0);
+    float h = max(dot(n, normalize(key + view)), 0.0);
+    float h2 = h * h;
+    float h4 = h2 * h2;
+    float h8 = h4 * h4;
+    float h16 = h8 * h8;
+    float shine = 0.22 * (h16 * h16 * h2);
+    float r = 1.0 - clamp(dot(n, view), 0.0, 1.0);
+    float rim = 0.13 * (r * r * r);
     return output_color(albedo * light + float3(shine + rim), camera.srgb);
 }
 

@@ -153,7 +153,7 @@ fn outlines(
         return Err(io::ErrorKind::Interrupted.into());
     }
     sides.par_sort_unstable();
-    let crease = 30_f32.to_radians().cos();
+    let crease_scaled = 30_f32.to_radians().cos() * (i16::MAX as f32) * (i16::MAX as f32);
     const SKIP: u32 = u32::MAX;
     sides
         .par_chunk_by_mut(|a, b| a[0] == b[0])
@@ -185,7 +185,10 @@ fn outlines(
                             return false;
                         }
                         let (a, b) = (vertices[a as usize], vertices[b as usize]);
-                        a.color != b.color || a.normal().dot(b.normal()) < crease
+                        let dot = f32::from(a.normal[0]) * f32::from(b.normal[0])
+                            + f32::from(a.normal[1]) * f32::from(b.normal[1])
+                            + f32::from(a.normal[2]) * f32::from(b.normal[2]);
+                        a.color != b.color || dot < crease_scaled
                     });
                 }
                 if !boundary && !sharp {

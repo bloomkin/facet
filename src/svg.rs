@@ -6,7 +6,7 @@ use glam::{DAffine2, DVec2, DVec3, Vec3};
 use roxmltree::{Document, Node, ParsingOptions};
 use rune::color::extended_srgb_decode;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::HashMap,
     f64::consts::{FRAC_PI_2, PI, TAU},
     io,
     path::Path,
@@ -40,7 +40,7 @@ fn convert(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<Me
         return Err(invalid("Not an SVG document"));
     }
 
-    let (units, scale) = root_units_and_scale(root);
+    let (units, scale, viewport) = root_units_and_scale(root);
     // Flip Y because SVG Y points down whereas Facet's 2D view has Y pointing up.
     let root_transform = DAffine2::from_scale(DVec2::new(scale.x, -scale.y));
 
@@ -52,8 +52,11 @@ fn convert(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<Me
 
     let mut collector = Collector {
         ids,
-        layers: BTreeMap::new(),
-        hidden: HashSet::new(),
+        layers: vec![Layer {
+            name: "0".into(),
+            hidden: false,
+            items: Vec::new(),
+        }],
         skipped: 0,
         remaining: 2_000_000,
         cancelled,
@@ -61,19 +64,30 @@ fn convert(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<Me
     let root_style = Style::default().inherit(root);
     let base_transform = root_transform * parse_transform(root.attribute("transform"));
     for child in root.children().filter(|n| n.is_element()) {
-        collector.visit(child, base_transform, "0", root_style, false, false, 0)?;
+        collector.visit(
+            child,
+            base_transform,
+            viewport,
+            0,
+            root_style,
+            false,
+            false,
+            0,
+        )?;
     }
 
     let mut builder = MeshBuilder::with_capacity(capacity)?;
     let mut parts = Vec::new();
-    for (name, items) in collector.layers {
+    let mut hidden_layers = Vec::new();
+    for layer in collector.layers {
         let start = builder.vertices.len() as u32;
         let mut count = 0;
-        for item in items {
+        for item in layer.items {
             check_cancelled(cancelled)?;
             let mut pen = Pen {
                 builder: &mut builder,
                 transform: item.transform,
+                viewport: item.viewport,
                 color: pack_color(Some(item.rgb)),
                 cancelled,
             };
@@ -83,6 +97,10 @@ fn convert(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<Me
         }
         let end = builder.vertices.len() as u32;
         if end > start {
+            if layer.hidden {
+                hidden_layers.push(parts.len());
+            }
+            let name = layer.name;
             parts.push(Component {
                 name: name.clone(),
                 path: name,
@@ -104,14 +122,10 @@ fn convert(text: &str, capacity: usize, cancelled: &AtomicBool) -> io::Result<Me
     for part in &mut parts {
         part.update_bounds(&mesh);
     }
-    mesh.hidden_layers = parts
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| collector.hidden.contains(p.name.as_str()).then_some(i))
-        .collect();
-    if mesh.hidden_layers.len() == parts.len() {
-        mesh.hidden_layers.clear();
+    if hidden_layers.len() == parts.len() {
+        hidden_layers.clear();
     }
+    mesh.hidden_layers = hidden_layers;
     mesh.components = parts;
     if collector.skipped > 0 {
         mesh.properties
@@ -132,6 +146,10 @@ fn unit_to_mm(unit: &str) -> Option<f64> {
     }
 }
 
+fn unit_to_px(unit: &str) -> f64 {
+    unit_to_mm(unit).map_or(1.0, |mm| mm * (96.0 / 25.4))
+}
+
 fn parse_length(s: &str) -> Option<(f64, Option<&'static str>)> {
     let s = s.trim();
     let mut c = Cursor::new(s);
@@ -148,9 +166,28 @@ fn parse_length(s: &str) -> Option<(f64, Option<&'static str>)> {
         "pt" => Some(" pt"),
         "pc" => Some(" pc"),
         "px" => Some(" px"),
+        "%" => Some("%"),
         _ => return None,
     };
     Some((val, unit))
+}
+
+fn resolve_length(raw: &str, reference: f64) -> Option<f64> {
+    let (val, unit) = parse_length(raw)?;
+    let resolved = match unit {
+        None => val,
+        Some("%") => val * 0.01 * reference,
+        Some(u) => val * unit_to_px(u),
+    };
+    resolved.is_finite().then_some(resolved)
+}
+
+fn attr_len(node: Node<'_, '_>, name: &str, reference: f64) -> Option<f64> {
+    resolve_length(node.attribute(name)?, reference)
+}
+
+fn diag_ref(viewport: DVec2) -> f64 {
+    viewport.length() / std::f64::consts::SQRT_2
 }
 
 fn parse_viewbox(s: &str) -> Option<[f64; 4]> {
@@ -184,14 +221,32 @@ fn viewbox_scale(
     }
 }
 
-fn root_units_and_scale(root: Node<'_, '_>) -> (Units, DVec2) {
-    let w = root.attribute("width").and_then(parse_length);
-    let h = root.attribute("height").and_then(parse_length);
+fn root_units_and_scale(root: Node<'_, '_>) -> (Units, DVec2, DVec2) {
+    let w = root
+        .attribute("width")
+        .and_then(parse_length)
+        .filter(|(_, u)| *u != Some("%"));
+    let h = root
+        .attribute("height")
+        .and_then(parse_length)
+        .filter(|(_, u)| *u != Some("%"));
     let unit = w.and_then(|(_, u)| u).or_else(|| h.and_then(|(_, u)| u));
     let units = Units::Drawing(unit.unwrap_or(" units"));
 
     let Some(vb) = root.attribute("viewBox").and_then(parse_viewbox) else {
-        return (units, DVec2::ONE);
+        // Without a viewBox, SVG user coordinates are CSS pixels (96 DPI).
+        let scale = unit
+            .and_then(unit_to_mm)
+            .map_or(DVec2::ONE, |mm| DVec2::splat((25.4 / 96.0) / mm));
+        let vp_w = w
+            .map(|(v, u)| v * u.map_or(1.0, unit_to_px))
+            .filter(|&v| v > 0.0)
+            .unwrap_or(300.0);
+        let vp_h = h
+            .map(|(v, u)| v * u.map_or(1.0, unit_to_px))
+            .filter(|&v| v > 0.0)
+            .unwrap_or(150.0);
+        return (units, scale, DVec2::new(vp_w, vp_h));
     };
     let w_val = w.map(|(v, _)| v);
     let h_val = h.map(|(v, u_h)| match (unit, u_h) {
@@ -205,7 +260,7 @@ fn root_units_and_scale(root: Node<'_, '_>) -> (Units, DVec2) {
         _ => v,
     });
     let scale = viewbox_scale(w_val, h_val, vb, root.attribute("preserveAspectRatio"));
-    (units, scale)
+    (units, scale, DVec2::new(vb[2], vb[3]))
 }
 
 #[derive(Clone, Copy)]
@@ -435,13 +490,19 @@ fn named_color(name: &str) -> Option<[u8; 3]> {
 struct Instance<'a> {
     node: Node<'a, 'a>,
     transform: DAffine2,
+    viewport: DVec2,
     rgb: [f32; 3],
+}
+
+struct Layer<'a> {
+    name: String,
+    hidden: bool,
+    items: Vec<Instance<'a>>,
 }
 
 struct Collector<'a> {
     ids: HashMap<&'a str, Node<'a, 'a>>,
-    layers: BTreeMap<String, Vec<Instance<'a>>>,
-    hidden: HashSet<String>,
+    layers: Vec<Layer<'a>>,
     skipped: usize,
     remaining: usize,
     cancelled: &'a AtomicBool,
@@ -453,7 +514,8 @@ impl<'a> Collector<'a> {
         &mut self,
         node: Node<'a, 'a>,
         transform: DAffine2,
-        layer: &str,
+        viewport: DVec2,
+        layer_id: usize,
         style: Style,
         in_use: bool,
         inherited_hidden: bool,
@@ -480,24 +542,36 @@ impl<'a> Collector<'a> {
 
         match tag {
             "g" => {
-                let name = if in_use && layer != "0" {
-                    layer
+                let layer_hidden = display_none || vis_hidden.unwrap_or(inherited_hidden);
+                let child_layer = if in_use && layer_id != 0 {
+                    layer_id
                 } else {
-                    node.attribute((INKSCAPE_NS, "label"))
+                    let name = node
+                        .attribute((INKSCAPE_NS, "label"))
                         .filter(|s| !s.is_empty())
                         .or_else(|| node.attribute("id").filter(|s| !s.is_empty()))
-                        .unwrap_or(if layer == "0" { "Layer" } else { layer })
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| {
+                            if layer_id == 0 {
+                                "Layer".into()
+                            } else {
+                                self.layers[layer_id].name.clone()
+                            }
+                        });
+                    let id = self.layers.len();
+                    self.layers.push(Layer {
+                        name,
+                        hidden: layer_hidden,
+                        items: Vec::new(),
+                    });
+                    id
                 };
-                let layer_hidden =
-                    display_none || vis_hidden.unwrap_or(inherited_hidden);
-                if layer_hidden {
-                    self.hidden.insert(name.to_string());
-                }
                 for child in node.children().filter(|n| n.is_element()) {
                     self.visit(
                         child,
                         transform,
-                        name,
+                        viewport,
+                        child_layer,
                         style,
                         in_use,
                         layer_hidden,
@@ -514,7 +588,8 @@ impl<'a> Collector<'a> {
                     self.visit(
                         child,
                         transform,
-                        layer,
+                        viewport,
+                        layer_id,
                         style,
                         in_use,
                         hidden_here,
@@ -526,23 +601,32 @@ impl<'a> Collector<'a> {
                 if display_none {
                     return Ok(());
                 }
-                let x = attr_num(node, "x").unwrap_or(0.0);
-                let y = attr_num(node, "y").unwrap_or(0.0);
+                let x = attr_len(node, "x", viewport.x).unwrap_or(0.0);
+                let y = attr_len(node, "y", viewport.y).unwrap_or(0.0);
+                let w = attr_len(node, "width", viewport.x);
+                let h = attr_len(node, "height", viewport.y);
                 let mut local = DAffine2::from_translation(DVec2::new(x, y));
-                if let Some(vb) = node.attribute("viewBox").and_then(parse_viewbox) {
-                    let s = viewbox_scale(
-                        attr_num(node, "width"),
-                        attr_num(node, "height"),
-                        vb,
-                        node.attribute("preserveAspectRatio"),
-                    );
+                let child_vp = if let Some(vb) = node.attribute("viewBox").and_then(parse_viewbox) {
+                    let s = viewbox_scale(w, h, vb, node.attribute("preserveAspectRatio"));
                     local *= DAffine2::from_scale(s)
                         * DAffine2::from_translation(DVec2::new(-vb[0], -vb[1]));
-                }
+                    DVec2::new(vb[2], vb[3])
+                } else {
+                    DVec2::new(w.unwrap_or(viewport.x), h.unwrap_or(viewport.y))
+                };
                 let t = transform * local;
                 let hidden_here = vis_hidden.unwrap_or(inherited_hidden);
                 for child in node.children().filter(|n| n.is_element()) {
-                    self.visit(child, t, layer, style, in_use, hidden_here, depth + 1)?;
+                    self.visit(
+                        child,
+                        t,
+                        child_vp,
+                        layer_id,
+                        style,
+                        in_use,
+                        hidden_here,
+                        depth + 1,
+                    )?;
                 }
             }
             "use" => {
@@ -559,26 +643,28 @@ impl<'a> Collector<'a> {
                     self.skipped += 1;
                     return Ok(());
                 };
-                let x = attr_num(node, "x").unwrap_or(0.0);
-                let y = attr_num(node, "y").unwrap_or(0.0);
+                let x = attr_len(node, "x", viewport.x).unwrap_or(0.0);
+                let y = attr_len(node, "y", viewport.y).unwrap_or(0.0);
                 let mut t = transform * DAffine2::from_translation(DVec2::new(x, y));
                 if target.tag_name().name() == "symbol" {
-                    if let Some(vb) = target.attribute("viewBox").and_then(parse_viewbox) {
-                        let s = viewbox_scale(
-                            attr_num(node, "width"),
-                            attr_num(node, "height"),
-                            vb,
-                            target.attribute("preserveAspectRatio"),
-                        );
-                        t *= DAffine2::from_scale(s)
-                            * DAffine2::from_translation(DVec2::new(-vb[0], -vb[1]));
-                    }
+                    let w = attr_len(node, "width", viewport.x);
+                    let h = attr_len(node, "height", viewport.y);
+                    let child_vp =
+                        if let Some(vb) = target.attribute("viewBox").and_then(parse_viewbox) {
+                            let s = viewbox_scale(w, h, vb, target.attribute("preserveAspectRatio"));
+                            t *= DAffine2::from_scale(s)
+                                * DAffine2::from_translation(DVec2::new(-vb[0], -vb[1]));
+                            DVec2::new(vb[2], vb[3])
+                        } else {
+                            DVec2::new(w.unwrap_or(viewport.x), h.unwrap_or(viewport.y))
+                        };
                     let sym_style = style.inherit(target);
                     for child in target.children().filter(|n| n.is_element()) {
                         self.visit(
                             child,
                             t,
-                            layer,
+                            child_vp,
+                            layer_id,
                             sym_style,
                             true,
                             inherited_hidden,
@@ -589,7 +675,8 @@ impl<'a> Collector<'a> {
                     self.visit(
                         target,
                         t,
-                        layer,
+                        viewport,
+                        layer_id,
                         style,
                         true,
                         inherited_hidden,
@@ -601,14 +688,12 @@ impl<'a> Collector<'a> {
                 if display_none || vis_hidden == Some(true) {
                     return Ok(());
                 }
-                self.layers
-                    .entry(layer.to_string())
-                    .or_default()
-                    .push(Instance {
-                        node,
-                        transform,
-                        rgb: style.resolve_rgb(),
-                    });
+                self.layers[layer_id].items.push(Instance {
+                    node,
+                    transform,
+                    viewport,
+                    rgb: style.resolve_rgb(),
+                });
             }
             "text" | "image" | "foreignObject" if !display_none && vis_hidden != Some(true) => {
                 self.skipped += 1;
@@ -617,13 +702,6 @@ impl<'a> Collector<'a> {
         }
         Ok(())
     }
-}
-
-fn attr_num(node: Node<'_, '_>, name: &str) -> Option<f64> {
-    let raw = node.attribute(name)?;
-    let mut c = Cursor::new(raw);
-    let v = c.next_number()?;
-    v.is_finite().then_some(v)
 }
 
 fn parse_transform(raw: Option<&str>) -> DAffine2 {
@@ -798,6 +876,7 @@ impl<'a> Cursor<'a> {
 struct Pen<'a> {
     builder: &'a mut MeshBuilder,
     transform: DAffine2,
+    viewport: DVec2,
     color: [u16; 4],
     cancelled: &'a AtomicBool,
 }
@@ -920,12 +999,12 @@ impl Pen<'_> {
         match node.tag_name().name() {
             "line" => {
                 let a = DVec2::new(
-                    attr_num(node, "x1").unwrap_or(0.0),
-                    attr_num(node, "y1").unwrap_or(0.0),
+                    attr_len(node, "x1", self.viewport.x).unwrap_or(0.0),
+                    attr_len(node, "y1", self.viewport.y).unwrap_or(0.0),
                 );
                 let b = DVec2::new(
-                    attr_num(node, "x2").unwrap_or(0.0),
-                    attr_num(node, "y2").unwrap_or(0.0),
+                    attr_len(node, "x2", self.viewport.x).unwrap_or(0.0),
+                    attr_len(node, "y2", self.viewport.y).unwrap_or(0.0),
                 );
                 self.line(a, b)?;
             }
@@ -936,22 +1015,22 @@ impl Pen<'_> {
             }
             "rect" => self.rect(node)?,
             "circle" => {
-                let r = attr_num(node, "r").unwrap_or(0.0);
+                let r = attr_len(node, "r", diag_ref(self.viewport)).unwrap_or(0.0);
                 if r > 0.0 {
                     let c = DVec2::new(
-                        attr_num(node, "cx").unwrap_or(0.0),
-                        attr_num(node, "cy").unwrap_or(0.0),
+                        attr_len(node, "cx", self.viewport.x).unwrap_or(0.0),
+                        attr_len(node, "cy", self.viewport.y).unwrap_or(0.0),
                     );
                     self.arc(c, DVec2::X * r, DVec2::Y * r, 0.0, TAU)?;
                 }
             }
             "ellipse" => {
-                let rx = attr_num(node, "rx").unwrap_or(0.0);
-                let ry = attr_num(node, "ry").unwrap_or(0.0);
+                let rx = attr_len(node, "rx", self.viewport.x).unwrap_or(0.0);
+                let ry = attr_len(node, "ry", self.viewport.y).unwrap_or(0.0);
                 if rx > 0.0 && ry > 0.0 {
                     let c = DVec2::new(
-                        attr_num(node, "cx").unwrap_or(0.0),
-                        attr_num(node, "cy").unwrap_or(0.0),
+                        attr_len(node, "cx", self.viewport.x).unwrap_or(0.0),
+                        attr_len(node, "cy", self.viewport.y).unwrap_or(0.0),
                     );
                     self.arc(c, DVec2::X * rx, DVec2::Y * ry, 0.0, TAU)?;
                 }
@@ -983,15 +1062,15 @@ impl Pen<'_> {
     }
 
     fn rect(&mut self, node: Node<'_, '_>) -> io::Result<()> {
-        let w = attr_num(node, "width").unwrap_or(0.0);
-        let h = attr_num(node, "height").unwrap_or(0.0);
+        let w = attr_len(node, "width", self.viewport.x).unwrap_or(0.0);
+        let h = attr_len(node, "height", self.viewport.y).unwrap_or(0.0);
         if w <= 0.0 || h <= 0.0 {
             return Ok(());
         }
-        let x = attr_num(node, "x").unwrap_or(0.0);
-        let y = attr_num(node, "y").unwrap_or(0.0);
-        let rx_attr = attr_num(node, "rx").filter(|&v| v >= 0.0);
-        let ry_attr = attr_num(node, "ry").filter(|&v| v >= 0.0);
+        let x = attr_len(node, "x", self.viewport.x).unwrap_or(0.0);
+        let y = attr_len(node, "y", self.viewport.y).unwrap_or(0.0);
+        let rx_attr = attr_len(node, "rx", self.viewport.x).filter(|&v| v >= 0.0);
+        let ry_attr = attr_len(node, "ry", self.viewport.y).filter(|&v| v >= 0.0);
         let rx = rx_attr.or(ry_attr).unwrap_or(0.0).min(w * 0.5);
         let ry = ry_attr.or(rx_attr).unwrap_or(0.0).min(h * 0.5);
 

@@ -146,6 +146,7 @@
 			<array>
 				<string>org.3mf.3mf</string>
 				<string>com.microsoft.3mf</string>
+				<string>com.shapr3d.3d-manufacturing.3mf</string>
 			</array>
 		</dict>
 		<dict>

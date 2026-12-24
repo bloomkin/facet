@@ -176,6 +176,100 @@ pub(crate) fn pack_color(color: Option<[f32; 3]>) -> [u16; 4] {
         .to_array()
 }
 
+/// Triangulates a simple (possibly concave) 3D polygon into index triples.
+pub(crate) fn triangulate_polygon(points: &[DVec3]) -> Vec<[usize; 3]> {
+    let n = points.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    if n == 3 {
+        return vec![[0, 1, 2]];
+    }
+    // Newell's method computes a robust polygon normal even for concave faces.
+    let mut normal = DVec3::ZERO;
+    for i in 0..n {
+        let a = points[i];
+        let b = points[(i + 1) % n];
+        normal.x += (a.y - b.y) * (a.z + b.z);
+        normal.y += (a.z - b.z) * (a.x + b.x);
+        normal.z += (a.x - b.x) * (a.y + b.y);
+    }
+    let abs = normal.abs();
+    let project = |p: DVec3| -> [f64; 2] {
+        if abs.x >= abs.y && abs.x >= abs.z {
+            if normal.x >= 0.0 {
+                [p.y, p.z]
+            } else {
+                [p.z, p.y]
+            }
+        } else if abs.y >= abs.z {
+            if normal.y >= 0.0 {
+                [p.z, p.x]
+            } else {
+                [p.x, p.z]
+            }
+        } else if normal.z >= 0.0 {
+            [p.x, p.y]
+        } else {
+            [p.y, p.x]
+        }
+    };
+    let pts2d: Vec<[f64; 2]> = points.iter().copied().map(project).collect();
+    let cross2 = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> f64 {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let point_in_tri = |p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> bool {
+        let c1 = cross2(a, b, p);
+        let c2 = cross2(b, c, p);
+        let c3 = cross2(c, a, p);
+        c1 >= -1e-12 && c2 >= -1e-12 && c3 >= -1e-12
+    };
+
+    let mut poly: Vec<usize> = (0..n).collect();
+    let mut tris = Vec::with_capacity(n - 2);
+    let mut guard = n * n;
+    while poly.len() > 3 && guard > 0 {
+        guard -= 1;
+        let m = poly.len();
+        let mut clipped = false;
+        for i in 0..m {
+            let prev = poly[(i + m - 1) % m];
+            let curr = poly[i];
+            let next = poly[(i + 1) % m];
+            let (a, b, c) = (pts2d[prev], pts2d[curr], pts2d[next]);
+            if cross2(a, b, c) <= 1e-12 {
+                continue;
+            }
+            let contains_other = poly.iter().copied().any(|idx| {
+                idx != prev
+                    && idx != curr
+                    && idx != next
+                    && points[idx] != points[prev]
+                    && points[idx] != points[curr]
+                    && points[idx] != points[next]
+                    && point_in_tri(pts2d[idx], a, b, c)
+            });
+            if !contains_other {
+                tris.push([prev, curr, next]);
+                poly.remove(i);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if poly.len() == 3 {
+        tris.push([poly[0], poly[1], poly[2]]);
+    } else if poly.len() > 3 {
+        for i in 1..poly.len() - 1 {
+            tris.push([poly[0], poly[i], poly[i + 1]]);
+        }
+    }
+    tris
+}
+
 impl MeshBuilder {
     pub fn with_capacity(vertices: usize) -> io::Result<Self> {
         Ok(Self {

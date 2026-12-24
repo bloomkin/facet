@@ -45,7 +45,7 @@ struct Resources<'a> {
 }
 
 impl Resources<'_> {
-    fn read(&mut self, name: &str) -> io::Result<Vec<u8>> {
+    fn normalize(name: &str) -> io::Result<PathBuf> {
         let normalized = name.replace('\\', "/");
         let mut relative = PathBuf::new();
         for part in Path::new(&normalized).components() {
@@ -59,6 +59,11 @@ impl Resources<'_> {
         if relative.as_os_str().is_empty() || normalized.contains(':') {
             return Err(invalid("Expected a local relative OBJ resource"));
         }
+        Ok(relative)
+    }
+
+    fn read(&mut self, name: &str) -> io::Result<Vec<u8>> {
+        let relative = Self::normalize(name)?;
         let path = self.directory.canonicalize()?.join(relative);
         // Reject links in every component at open time, including on an atomic replacement.
         let mut file = fs::OpenOptions::new()
@@ -83,6 +88,8 @@ impl Resources<'_> {
     }
 }
 
+const MAX_TEXTURE_PIXELS: u64 = 64 * 1024 * 1024;
+
 #[derive(Default)]
 struct Material {
     diffuse: Option<[f32; 3]>,
@@ -99,7 +106,8 @@ struct Import<'a> {
     normals: Vec<DVec3>,
     texcoords: Vec<[f32; 2]>,
     materials: HashMap<String, Material>,
-    loaded_textures: HashMap<String, Option<usize>>,
+    loaded_textures: HashMap<PathBuf, Option<usize>>,
+    decoded_pixels: u64,
     textures: Textures,
     components: Vec<Component>,
     has_named_group: bool,
@@ -130,6 +138,7 @@ fn import(
         texcoords: Vec::new(),
         materials: HashMap::new(),
         loaded_textures: HashMap::new(),
+        decoded_pixels: 0,
         textures: Textures::default(),
         components: Vec::new(),
         has_named_group: false,
@@ -267,8 +276,9 @@ impl Import<'_> {
             return Ok(());
         }
         let range_start = self.builder.indices.len() as u32;
-        for i in 1..corners.len() - 1 {
-            let tri = [corners[0], corners[i], corners[i + 1]];
+        let poly_points: Vec<DVec3> = corners.iter().map(|&(v, _, _)| self.positions[v]).collect();
+        for [a_i, b_i, c_i] in crate::mesh::triangulate_polygon(&poly_points) {
+            let tri = [corners[a_i], corners[b_i], corners[c_i]];
             let [a, b, c] = tri.map(|(v, _, _)| self.positions[v]);
             let Some(face_normal) = (b - a).cross(c - a).try_normalize() else {
                 continue;
@@ -415,7 +425,14 @@ impl Import<'_> {
             check_cancelled(self.cancelled)?;
             let bytes = match self.resources.read(name) {
                 Ok(bytes) => bytes,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                    ) =>
+                {
+                    continue;
+                }
                 Err(err) => return Err(err),
             };
             let normalized = name.replace('\\', "/");
@@ -462,24 +479,46 @@ impl Import<'_> {
         } else {
             format!("{mtl_dir}/{map_path}")
         };
-        if let Some(&cached) = self.loaded_textures.get(&relative) {
+        let key = Resources::normalize(&relative)?;
+        if let Some(&cached) = self.loaded_textures.get(&key) {
             return Ok(cached);
         }
         check_cancelled(self.cancelled)?;
-        let bytes = match self.resources.read(&relative) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == io::ErrorKind::NotFound && !mtl_dir.is_empty() => {
+        let (cache_key, bytes) = match self.resources.read(&relative) {
+            Ok(bytes) => (key, bytes),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                ) && !mtl_dir.is_empty() =>
+            {
+                let fallback_key = Resources::normalize(map_path)?;
+                if let Some(&cached) = self.loaded_textures.get(&fallback_key) {
+                    self.loaded_textures.insert(key, cached);
+                    return Ok(cached);
+                }
                 match self.resources.read(map_path) {
-                    Ok(bytes) => bytes,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                        self.loaded_textures.insert(relative, None);
+                    Ok(bytes) => (fallback_key, bytes),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                        ) =>
+                    {
+                        self.loaded_textures.insert(key, None);
+                        self.loaded_textures.insert(fallback_key, None);
                         return Ok(None);
                     }
                     Err(e) => return Err(e),
                 }
             }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                self.loaded_textures.insert(relative, None);
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                self.loaded_textures.insert(key, None);
                 return Ok(None);
             }
             Err(err) => return Err(err),
@@ -489,7 +528,18 @@ impl Import<'_> {
         limits.max_image_width = Some(16384);
         limits.max_image_height = Some(16384);
         reader.limits(limits);
+        let (width, height) = reader.into_dimensions().map_err(invalid)?;
+        let pixel_count = u64::from(width) * u64::from(height);
+        if self.decoded_pixels.saturating_add(pixel_count) > MAX_TEXTURE_PIXELS {
+            return Err(invalid("OBJ textures exceed maximum decoded pixel budget"));
+        }
+        let mut reader = image::ImageReader::new(io::Cursor::new(&bytes)).with_guessed_format()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(16384);
+        limits.max_image_height = Some(16384);
+        reader.limits(limits);
         let pixels = reader.decode().map_err(invalid)?.into_rgba8();
+        self.decoded_pixels += pixel_count;
         let id = self.textures.images.len();
         self.textures.images.push(Texture {
             pixels,
@@ -497,7 +547,7 @@ impl Import<'_> {
             mag: Some(MagFilter::Linear),
             min: Some(MinFilter::Linear),
         });
-        self.loaded_textures.insert(relative, Some(id));
+        self.loaded_textures.insert(cache_key, Some(id));
         Ok(Some(id))
     }
 }

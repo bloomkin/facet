@@ -14,12 +14,82 @@ pub fn read(
     tessellate(solids, vertex_capacity, cancelled)
 }
 
+const MAX_STPZ_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
+
+struct BoundedReader<'a, R> {
+    inner: R,
+    remaining: usize,
+    cancelled: &'a AtomicBool,
+    error: Option<io::Error>,
+}
+
+impl<R: io::Read> io::Read for BoundedReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.error.is_some() {
+            return Ok(0);
+        }
+        if let Err(err) = check_cancelled(self.cancelled) {
+            self.error = Some(err);
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if self.remaining == 0 {
+            let err = io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Compressed STEP exceeds maximum decompressed size",
+            );
+            self.error = Some(io::Error::new(err.kind(), err.to_string()));
+            return Err(err);
+        }
+        let max_len = buf.len().min(self.remaining);
+        match self.inner.read(&mut buf[..max_len]) {
+            Ok(n) => {
+                self.remaining -= n;
+                if n == max_len && self.remaining == 0 {
+                    let mut extra = [0u8; 1];
+                    match self.inner.read(&mut extra) {
+                        Ok(0) => {}
+                        Ok(_) => {
+                            let err = io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "Compressed STEP exceeds maximum decompressed size",
+                            );
+                            self.error = Some(io::Error::new(err.kind(), err.to_string()));
+                            return Err(err);
+                        }
+                        Err(err) => {
+                            self.error = Some(io::Error::new(err.kind(), err.to_string()));
+                            return Err(err);
+                        }
+                    }
+                }
+                Ok(n)
+            }
+            Err(err) => {
+                self.error = Some(io::Error::new(err.kind(), err.to_string()));
+                Err(err)
+            }
+        }
+    }
+}
+
 pub fn read_stpz(
     input: impl io::Read,
     vertex_capacity: usize,
     cancelled: &AtomicBool,
 ) -> io::Result<Mesh> {
-    read(flate2::read::GzDecoder::new(input), vertex_capacity, cancelled)
+    let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
+    let mut reader = BoundedReader {
+        inner: flate2::read::GzDecoder::new(input),
+        remaining: MAX_STPZ_DECOMPRESSED_BYTES,
+        cancelled,
+        error: None,
+    };
+    let solids = Solid::read_step(&mut reader, Default::default());
+    // Cadrum's FFI reader callback maps io::Error to EOF; propagate captured errors first.
+    if let Some(err) = reader.error.take() {
+        return Err(err);
+    }
+    tessellate(solids.map_err(invalid)?, vertex_capacity, cancelled)
 }
 
 pub fn read_brep(

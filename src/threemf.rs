@@ -14,6 +14,8 @@ use std::{
 
 const MAX_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 const MAX_COMPONENT_DEPTH: usize = 64;
+const MAX_INSTANCES: usize = 100_000;
+const MAX_TRIANGLES: usize = 20_000_000;
 const DEFAULT_MODEL_PATH: &str = "3d/3dmodel.model";
 
 fn invalid(message: impl ToString) -> io::Error {
@@ -47,6 +49,9 @@ fn read_bytes(bytes: &[u8], capacity: usize, cancelled: &AtomicBool) -> io::Resu
         components: Vec::new(),
         cancelled,
         any_named: false,
+        instances: 0,
+        triangles: 0,
+        visiting: Vec::new(),
     };
 
     for item in &build_items {
@@ -113,7 +118,8 @@ impl<'a> ZipArchive<'a> {
             }
             let z64 = usize::try_from(read_u64(data, locator + 8)?)
                 .map_err(|_| invalid("ZIP64 offset out of range"))?;
-            if data.get(z64..z64 + 4) != Some(b"PK\x06\x06") || z64.saturating_add(56) > data.len()
+            if z64.checked_add(56).is_none_or(|end| end > data.len())
+                || data.get(z64..z64 + 4) != Some(b"PK\x06\x06")
             {
                 return Err(invalid("Invalid ZIP64 end of central directory"));
             }
@@ -730,7 +736,7 @@ fn parse_srgb_color(hex: Option<&str>) -> [u16; 4] {
     let Some(raw) = hex.and_then(|s| s.trim().strip_prefix('#')) else {
         return pack_color(None);
     };
-    if raw.len() != 6 && raw.len() != 8 {
+    if !raw.is_ascii() || (raw.len() != 6 && raw.len() != 8) {
         return pack_color(None);
     }
     let Ok(r) = u8::from_str_radix(&raw[0..2], 16) else {
@@ -790,6 +796,9 @@ struct SceneEmitter<'a> {
     components: Vec<Component>,
     cancelled: &'a AtomicBool,
     any_named: bool,
+    instances: usize,
+    triangles: usize,
+    visiting: Vec<(String, u32)>,
 }
 
 impl SceneEmitter<'_> {
@@ -805,6 +814,14 @@ impl SceneEmitter<'_> {
         if depth > MAX_COMPONENT_DEPTH {
             return Err(invalid("3MF component nesting exceeds maximum depth"));
         }
+        self.instances += 1;
+        if self.instances > MAX_INSTANCES {
+            return Err(invalid("3MF scene exceeds maximum component instance count"));
+        }
+        let key = (model_path.to_owned(), object_id);
+        if self.visiting.contains(&key) {
+            return Err(invalid("Cyclic 3MF component reference"));
+        }
         check_cancelled(self.cancelled)?;
 
         let model = self
@@ -812,9 +829,10 @@ impl SceneEmitter<'_> {
             .models
             .get(model_path)
             .ok_or_else(|| invalid(format!("Missing loaded 3MF model '{model_path}'")))?;
-        let Some(object) = model.objects.get(&object_id) else {
-            return Ok(());
-        };
+        let object = model
+            .objects
+            .get(&object_id)
+            .ok_or_else(|| invalid(format!("Unresolved 3MF object id {object_id}")))?;
 
         let explicit_name = object.name.as_deref();
         if explicit_name.is_some() {
@@ -823,85 +841,99 @@ impl SceneEmitter<'_> {
         let display_name = explicit_name
             .map(str::to_owned)
             .unwrap_or_else(|| format!("Object {object_id}"));
-        let safe_name = display_name.replace('/', "∕");
+        let safe_name = display_name.replace(['/', '@'], "∕");
+        let unique_segment = format!("{safe_name}@{}", self.instances);
         let path = if prefix.is_empty() {
             safe_name
         } else {
             format!("{prefix}/{safe_name}")
         };
+        let group_prefix = if prefix.is_empty() {
+            unique_segment
+        } else {
+            format!("{prefix}/{unique_segment}")
+        };
 
-        match &object.body {
+        self.visiting.push(key);
+        let result = match &object.body {
             ObjectBody::Mesh(mesh) => {
-                let start = self.builder.vertices.len() as u32;
-                let default_color = object
-                    .pid
-                    .zip(object.pindex)
-                    .and_then(|(pid, idx)| model.materials.get(&pid)?.get(idx).copied())
-                    .unwrap_or_else(|| pack_color(None));
-                let mirrored = transform.determinant() < 0.0;
+                self.triangles = self.triangles.saturating_add(mesh.triangles.len());
+                if self.triangles > MAX_TRIANGLES {
+                    Err(invalid("3MF scene exceeds maximum triangle count"))
+                } else {
+                    let start = self.builder.vertices.len() as u32;
+                    let default_color = object
+                        .pid
+                        .zip(object.pindex)
+                        .and_then(|(pid, idx)| model.materials.get(&pid)?.get(idx).copied())
+                        .unwrap_or_else(|| pack_color(None));
+                    let mirrored = transform.determinant() < 0.0;
 
-                for (i, tri) in mesh.triangles.iter().enumerate() {
-                    if i & 4095 == 0 {
-                        check_cancelled(self.cancelled)?;
+                    for (i, tri) in mesh.triangles.iter().enumerate() {
+                        if i & 4095 == 0 {
+                            check_cancelled(self.cancelled)?;
+                        }
+                        let [i0, i1, i2] = tri.v.map(|idx| idx as usize);
+                        let p0 = *mesh
+                            .vertices
+                            .get(i0)
+                            .ok_or_else(|| invalid("3MF triangle vertex index out of bounds"))?;
+                        let p1 = *mesh
+                            .vertices
+                            .get(i1)
+                            .ok_or_else(|| invalid("3MF triangle vertex index out of bounds"))?;
+                        let p2 = *mesh
+                            .vertices
+                            .get(i2)
+                            .ok_or_else(|| invalid("3MF triangle vertex index out of bounds"))?;
+
+                        let a = transform.transform_point3(DVec3::from_array(p0));
+                        let b = transform.transform_point3(DVec3::from_array(p1));
+                        let c = transform.transform_point3(DVec3::from_array(p2));
+                        if !(a.is_finite() && b.is_finite() && c.is_finite()) {
+                            return Err(invalid("Non-finite transformed 3MF vertex"));
+                        }
+
+                        let pid = tri.pid.or(object.pid);
+                        let lookup = |idx: Option<usize>| -> [u16; 4] {
+                            idx.and_then(|k| model.materials.get(&pid?)?.get(k).copied())
+                                .unwrap_or(default_color)
+                        };
+                        let [c0, c1, c2] = [lookup(tri.p[0]), lookup(tri.p[1]), lookup(tri.p[2])];
+
+                        // Flip winding for negative-determinant transforms so normals remain outward.
+                        let (pts, cols) = if mirrored {
+                            ([a, c, b], [c0, c2, c1])
+                        } else {
+                            ([a, b, c], [c0, c1, c2])
+                        };
+
+                        let Some(face) = (pts[1] - pts[0]).cross(pts[2] - pts[0]).try_normalize()
+                        else {
+                            continue;
+                        };
+                        let normal = pack_normal(face);
+                        for (pt, col) in pts.into_iter().zip(cols) {
+                            self.builder.vertex(pt, normal, col)?;
+                        }
                     }
-                    let [i0, i1, i2] = tri.v.map(|idx| idx as usize);
-                    let p0 = *mesh
-                        .vertices
-                        .get(i0)
-                        .ok_or_else(|| invalid("3MF triangle vertex index out of bounds"))?;
-                    let p1 = *mesh
-                        .vertices
-                        .get(i1)
-                        .ok_or_else(|| invalid("3MF triangle vertex index out of bounds"))?;
-                    let p2 = *mesh
-                        .vertices
-                        .get(i2)
-                        .ok_or_else(|| invalid("3MF triangle vertex index out of bounds"))?;
 
-                    let a = transform.transform_point3(DVec3::from_array(p0));
-                    let b = transform.transform_point3(DVec3::from_array(p1));
-                    let c = transform.transform_point3(DVec3::from_array(p2));
-                    if !(a.is_finite() && b.is_finite() && c.is_finite()) {
-                        return Err(invalid("Non-finite transformed 3MF vertex"));
+                    let end = self.builder.vertices.len() as u32;
+                    if end > start {
+                        let mut details = Vec::new();
+                        if let Some(pn) = item_part_number.or(object.part_number.as_deref()) {
+                            details.push(("Part Number".into(), pn.to_owned()));
+                        }
+                        self.components.push(Component {
+                            name: display_name,
+                            path,
+                            details,
+                            indices: start..end,
+                            vertices: start..end,
+                            bounds: Default::default(),
+                        });
                     }
-
-                    let pid = tri.pid.or(object.pid);
-                    let lookup = |idx: Option<usize>| -> [u16; 4] {
-                        idx.and_then(|k| model.materials.get(&pid?)?.get(k).copied())
-                            .unwrap_or(default_color)
-                    };
-                    let [c0, c1, c2] = [lookup(tri.p[0]), lookup(tri.p[1]), lookup(tri.p[2])];
-
-                    // Flip winding for negative-determinant transforms so normals remain outward.
-                    let (pts, cols) = if mirrored {
-                        ([a, c, b], [c0, c2, c1])
-                    } else {
-                        ([a, b, c], [c0, c1, c2])
-                    };
-
-                    let Some(face) = (pts[1] - pts[0]).cross(pts[2] - pts[0]).try_normalize() else {
-                        continue;
-                    };
-                    let normal = pack_normal(face);
-                    for (pt, col) in pts.into_iter().zip(cols) {
-                        self.builder.vertex(pt, normal, col)?;
-                    }
-                }
-
-                let end = self.builder.vertices.len() as u32;
-                if end > start {
-                    let mut details = Vec::new();
-                    if let Some(pn) = item_part_number.or(object.part_number.as_deref()) {
-                        details.push(("Part Number".into(), pn.to_owned()));
-                    }
-                    self.components.push(Component {
-                        name: display_name,
-                        path,
-                        details,
-                        indices: start..end,
-                        vertices: start..end,
-                        bounds: Default::default(),
-                    });
+                    Ok(())
                 }
             }
             ObjectBody::Components(children) => {
@@ -910,25 +942,34 @@ impl SceneEmitter<'_> {
                     .iter()
                     .map(|c| (c.object_id, c.transform, c.path.clone()))
                     .collect();
+                let mut res = Ok(());
                 for (child_id, child_transform, ext_path) in children {
                     let target_path = if let Some(ext) = ext_path {
-                        self.loader.load(&ext, self.cancelled)?;
+                        if let Err(err) = self.loader.load(&ext, self.cancelled) {
+                            res = Err(err);
+                            break;
+                        }
                         ext
                     } else {
                         model_path.to_owned()
                     };
-                    self.emit_object(
+                    if let Err(err) = self.emit_object(
                         &target_path,
                         child_id,
                         transform * child_transform,
-                        &path,
+                        &group_prefix,
                         item_part_number,
                         depth + 1,
-                    )?;
+                    ) {
+                        res = Err(err);
+                        break;
+                    }
                 }
+                res
             }
-        }
-        Ok(())
+        };
+        self.visiting.pop();
+        result
     }
 }
 
@@ -1068,7 +1109,7 @@ mod tests {
         assert_eq!(mesh.components.len(), 2);
         assert_eq!(mesh.components[0].indices, 0..12);
         assert_eq!(mesh.components[1].indices, 12..24);
-        assert_eq!(mesh.components[1].path, "Assembly/Tetra");
+        assert_eq!(mesh.components[1].path, "Assembly@2/Tetra");
 
         // Triangle 0 uses red (#FF0000), triangle 1 uses green (#00FF00) override.
         assert_eq!(mesh.vertices[0].color, [65535, 0, 0, 65535]);

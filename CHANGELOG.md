@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.8 — 2026-12-24
+
 ### Added
 
 - Open Wavefront OBJ models (`.obj`) with groups, vertex colors, and `.mtl` colors and base-color textures, reloading referenced `.mtl` and texture files on save.
@@ -9,6 +11,10 @@
 - Open ASCII and binary PLY meshes (`.ply`) with normals and vertex or face colors.
 - Open 2D SVG profiles (`.svg`) with layer inspection, units, curves, and transforms.
 - Open gzip-compressed STEP (`.stpz`) and binary Open CASCADE BRep (`.brep`, `.brp`) models.
+
+### Changed
+
+- Faster model loading, Quick Look previews, and lower peak memory usage across all supported formats.
 
 ## 0.1.7 — 2026-12-23
 

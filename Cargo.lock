@@ -572,6 +572,7 @@ dependencies = [
  "obvhs",
  "percent-encoding",
  "rayon",
+ "roxmltree",
  "rune",
  "rune-objc",
  "sldw-core",

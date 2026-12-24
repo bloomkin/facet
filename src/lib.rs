@@ -6,3 +6,4 @@ mod obj;
 mod quicklook;
 mod solidworks;
 mod step;
+mod threemf;

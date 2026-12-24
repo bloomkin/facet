@@ -5,6 +5,7 @@
 ### Added
 
 - Open Wavefront OBJ models (`.obj`) with groups, vertex colors, and `.mtl` colors and base-color textures, reloading referenced `.mtl` and texture files on save.
+- Open 3MF models (`.3mf`) with units, component hierarchies, colors, and metadata.
 - Open gzip-compressed STEP (`.stpz`) and binary Open CASCADE BRep (`.brep`, `.brp`) models.
 
 ## 0.1.7 — 2026-12-23

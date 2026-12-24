@@ -125,6 +125,19 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>3MF model</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.3mf.3mf</string>
+				<string>com.microsoft.3mf</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>Open CASCADE BRep model</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
@@ -238,6 +251,24 @@
 			<dict>
 				<key>public.filename-extension</key>
 				<string>sldprt</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.3mf.3mf</string>
+			<key>UTTypeDescription</key>
+			<string>3MF model</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.3d-content</string>
+				<string>public.zip-archive</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>3mf</string>
+				<key>public.mime-type</key>
+				<string>model/3mf</string>
 			</dict>
 		</dict>
 		<dict>

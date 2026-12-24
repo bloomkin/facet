@@ -140,11 +140,12 @@ impl Mesh {
                 crate::gltf::read(path, vertex_capacity, cancelled, dependencies)
             }
             Some("obj") => crate::obj::read(path, vertex_capacity, cancelled, dependencies),
+            Some("3mf") => crate::threemf::read(path, vertex_capacity, cancelled),
             Some("dxf") => crate::drawing::read(path, vertex_capacity, cancelled),
             Some("stl") => stl::read(&mut File::open(path)?, cancelled),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Expected a BREP, DXF, GLB, glTF, OBJ, SLDASM, SLDPRT, STEP, STL, STP or STPZ file",
+                "Expected a 3MF, BREP, DXF, GLB, glTF, OBJ, SLDASM, SLDPRT, STEP, STL, STP or STPZ file",
             )),
         }
     }

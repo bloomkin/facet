@@ -3,6 +3,7 @@ mod drawing;
 mod gltf;
 pub mod mesh;
 mod obj;
+mod ply;
 mod quicklook;
 mod solidworks;
 mod step;

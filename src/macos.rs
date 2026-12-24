@@ -55,7 +55,8 @@ pub fn choose_files(tx: &mut Tx) {
     let options = FileDialogOptions::default().filter(
         "CAD Files",
         &[
-            "brep", "brp", "dxf", "glb", "gltf", "sldasm", "sldprt", "step", "stl", "stp", "stpz",
+            "brep", "brp", "dxf", "glb", "gltf", "obj", "sldasm", "sldprt", "step", "stl", "stp",
+            "stpz",
         ],
     );
     tx.open_files(options, |viewer, result, tx| {

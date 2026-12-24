@@ -8,11 +8,12 @@ use dxf::{
 };
 use glam::{DAffine2, DVec2, DVec3, Vec3};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     f64::consts::TAU,
+    hash::{Hash, Hasher},
     io,
     path::Path,
-    sync::atomic::AtomicBool,
+    sync::{LazyLock, atomic::AtomicBool},
 };
 
 fn xy(p: &Point) -> DVec2 {
@@ -50,10 +51,13 @@ fn units(u: dxf::enums::Units) -> Units {
     })
 }
 
+static SRGB_LUT: LazyLock<[f32; 256]> =
+    LazyLock::new(|| std::array::from_fn(|i| (i as f32 / 255.).powf(2.2)));
+
 // AutoCAD indexed colors use 24 hues, each with five brightness levels and two saturations.
-fn color(index: u8) -> [f32; 3] {
+fn compute_color(index: u8) -> [f32; 3] {
     match index {
-        1..=6 => color(10 + (index - 1) * 40),
+        1..=6 => compute_color(10 + (index - 1) * 40),
         8 => [0.22; 3],
         9 => [0.5; 3],
         10..=249 => {
@@ -69,13 +73,40 @@ fn color(index: u8) -> [f32; 3] {
     }
 }
 
+static COLOR_LUT: LazyLock<[[f32; 3]; 256]> =
+    LazyLock::new(|| std::array::from_fn(|i| compute_color(i as u8)));
+
+fn color(index: u8) -> [f32; 3] {
+    COLOR_LUT[index as usize]
+}
+
+#[derive(Clone, Copy)]
+struct AsciiKey<'a>(&'a str);
+
+impl PartialEq for AsciiKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(other.0)
+    }
+}
+
+impl Eq for AsciiKey<'_> {}
+
+impl Hash for AsciiKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for &b in self.0.as_bytes() {
+            state.write_u8(b.to_ascii_uppercase());
+        }
+        state.write_u8(0xff);
+    }
+}
+
 struct Instance<'a> {
     entity: &'a Entity,
     transform: DAffine2,
     rgb: [f32; 3],
 }
 struct Profiles<'a> {
-    blocks: HashMap<String, &'a dxf::Block>,
+    blocks: HashMap<AsciiKey<'a>, &'a dxf::Block>,
     colors: HashMap<&'a str, [f32; 3]>,
     layers: BTreeMap<&'a str, Vec<Instance<'a>>>,
     skipped: usize,
@@ -107,7 +138,8 @@ impl<'a> Profiles<'a> {
         }
         let layer = if c.layer == "0" { parent } else { &c.layer };
         let rgb = if c.color_24_bit > 0 {
-            [16, 8, 0].map(|s| (((c.color_24_bit >> s) & 255) as f32 / 255.).powf(2.2))
+            let lut = &*SRGB_LUT;
+            [16, 8, 0].map(|s| lut[((c.color_24_bit >> s) & 255) as usize])
         } else if c.color.is_by_block() {
             inherited
         } else {
@@ -118,7 +150,7 @@ impl<'a> Profiles<'a> {
                 .unwrap_or_default()
         };
         if let E::Insert(i) = &e.specific {
-            let Some(&block) = self.blocks.get(&i.name.to_ascii_uppercase()) else {
+            let Some(&block) = self.blocks.get(&AsciiKey(&i.name)) else {
                 self.skipped += 1;
                 return Ok(());
             };
@@ -160,80 +192,88 @@ fn ocs(z: f64) -> DAffine2 {
 pub fn read(path: &Path, capacity: usize, cancelled: &AtomicBool) -> io::Result<Mesh> {
     let drawing =
         Drawing::load_file(path).map_err(|e| invalid(&format!("Cannot read DXF: {e}")))?;
-    convert(&drawing, capacity, cancelled)
+    convert(drawing, capacity, cancelled)
 }
-fn convert(drawing: &Drawing, capacity: usize, cancelled: &AtomicBool) -> io::Result<Mesh> {
-    let mut profiles = Profiles {
-        blocks: drawing
-            .blocks()
-            .map(|b| (b.name.to_ascii_uppercase(), b))
-            .collect(),
-        colors: drawing
-            .layers()
-            .map(|l| (l.name.as_str(), color(l.color.index().unwrap_or(7))))
-            .collect(),
-        layers: BTreeMap::new(),
-        skipped: 0,
-        remaining: 2_000_000,
-        cancelled,
-    };
-    for e in drawing.entities() {
-        profiles.add(e, DAffine2::IDENTITY, "0", [0.; 3], 0)?
-    }
+fn convert(drawing: Drawing, capacity: usize, cancelled: &AtomicBool) -> io::Result<Mesh> {
+    let drawing_units = units(drawing.header.default_drawing_units);
     let mut builder = MeshBuilder::with_capacity(capacity)?;
     let mut parts = Vec::new();
-    for (name, items) in profiles.layers {
-        let start = builder.vertices.len() as u32;
-        let mut count = 0;
-        for item in items {
-            check_cancelled(cancelled)?;
-            let mut pen = Pen {
-                builder: &mut builder,
-                transform: item.transform,
-                color: pack_color(Some(item.rgb)),
-            };
-            if pen.draw(&item.entity.specific)? {
-                count += 1
-            } else {
-                profiles.skipped += 1
+    let skipped;
+    let hidden_layers;
+    {
+        let mut profiles = Profiles {
+            blocks: drawing
+                .blocks()
+                .map(|b| (AsciiKey(&b.name), b))
+                .collect(),
+            colors: drawing
+                .layers()
+                .map(|l| (l.name.as_str(), color(l.color.index().unwrap_or(7))))
+                .collect(),
+            layers: BTreeMap::new(),
+            skipped: 0,
+            remaining: 2_000_000,
+            cancelled,
+        };
+        for e in drawing.entities() {
+            profiles.add(e, DAffine2::IDENTITY, "0", [0.; 3], 0)?
+        }
+        let off: HashSet<&str> = drawing
+            .layers()
+            .filter(|l| !l.is_layer_on)
+            .map(|l| l.name.as_str())
+            .collect();
+        let mut hidden = Vec::new();
+        for (name, items) in profiles.layers {
+            let start = builder.vertices.len() as u32;
+            let mut count = 0;
+            for item in items {
+                check_cancelled(cancelled)?;
+                let mut pen = Pen {
+                    builder: &mut builder,
+                    transform: item.transform,
+                    color: pack_color(Some(item.rgb)),
+                };
+                if pen.draw(&item.entity.specific)? {
+                    count += 1
+                } else {
+                    profiles.skipped += 1
+                }
+            }
+            let end = builder.vertices.len() as u32;
+            if end > start {
+                if off.contains(name) {
+                    hidden.push(parts.len());
+                }
+                parts.push(Component {
+                    name: name.into(),
+                    path: name.into(),
+                    details: vec![
+                        ("Entities".into(), count.to_string()),
+                        ("Segments".into(), ((end - start) / 2).to_string()),
+                    ],
+                    indices: start..end,
+                    vertices: start..end,
+                    bounds: [Vec3::ZERO; 2],
+                });
             }
         }
-        let end = builder.vertices.len() as u32;
-        if end > start {
-            parts.push(Component {
-                name: name.into(),
-                path: name.into(),
-                details: vec![
-                    ("Entities".into(), count.to_string()),
-                    ("Segments".into(), ((end - start) / 2).to_string()),
-                ],
-                indices: start..end,
-                vertices: start..end,
-                bounds: [Vec3::ZERO; 2],
-            });
+        if hidden.len() == parts.len() {
+            hidden.clear();
         }
+        skipped = profiles.skipped;
+        hidden_layers = hidden;
     }
-    let mut mesh = builder.build(units(drawing.header.default_drawing_units), cancelled, true)?;
+    drop(drawing);
+    let mut mesh = builder.build(drawing_units, cancelled, true)?;
     for part in &mut parts {
         part.update_bounds(&mesh)
     }
-    let off: std::collections::HashSet<_> = drawing
-        .layers()
-        .filter(|l| !l.is_layer_on)
-        .map(|l| l.name.as_str())
-        .collect();
-    mesh.hidden_layers = parts
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| off.contains(p.name.as_str()).then_some(i))
-        .collect();
-    if mesh.hidden_layers.len() == parts.len() {
-        mesh.hidden_layers.clear();
-    }
+    mesh.hidden_layers = hidden_layers;
     mesh.components = parts;
-    if profiles.skipped > 0 {
+    if skipped > 0 {
         mesh.properties
-            .push(("Skipped entities".into(), profiles.skipped.to_string()))
+            .push(("Skipped entities".into(), skipped.to_string()))
     }
     Ok(mesh)
 }
@@ -244,36 +284,50 @@ struct Pen<'a> {
     color: [u16; 4],
 }
 impl Pen<'_> {
+    fn transform_point(&self, p: DVec2) -> io::Result<DVec2> {
+        let p = self.transform.transform_point2(p);
+        if !p.is_finite() {
+            return Err(invalid("Invalid DXF coordinates"));
+        }
+        Ok(p)
+    }
+
+    fn emit_segment(&mut self, a: DVec2, b: DVec2) -> io::Result<()> {
+        if self.builder.vertices.len() >= 20_000_000 {
+            return Err(invalid("DXF exceeds 10 million line segments"));
+        }
+        let normal = pack_normal(DVec3::Z);
+        self.builder.vertex(a.extend(0.), normal, self.color)?;
+        self.builder.vertex(b.extend(0.), normal, self.color)?;
+        Ok(())
+    }
+
     fn line(&mut self, a: DVec2, b: DVec2) -> io::Result<()> {
         if a == b {
             return Ok(());
         }
-        if self.builder.vertices.len() >= 20_000_000 {
-            return Err(invalid("DXF exceeds 10 million line segments"));
-        }
-        for p in [a, b] {
-            let p = self.transform.transform_point2(p);
-            if !p.is_finite() {
-                return Err(invalid("Invalid DXF coordinates"));
-            }
-            self.builder
-                .vertex(p.extend(0.), pack_normal(DVec3::Z), self.color)?;
-        }
-        Ok(())
+        let a = self.transform_point(a)?;
+        let b = self.transform_point(b)?;
+        self.emit_segment(a, b)
     }
 
     fn curve(&mut self, steps: usize, mut point: impl FnMut(f64) -> DVec2) -> io::Result<()> {
         let mut prev = point(0.);
+        let mut prev_t = self.transform_point(prev)?;
         for i in 1..=steps {
             let p = point(i as f64 / steps as f64);
-            self.line(prev, p)?;
-            prev = p
+            if p != prev {
+                let p_t = self.transform_point(p)?;
+                self.emit_segment(prev_t, p_t)?;
+                prev = p;
+                prev_t = p_t;
+            }
         }
         Ok(())
     }
 
     fn arc(&mut self, center: DVec2, x: DVec2, y: DVec2, start: f64, sweep: f64) -> io::Result<()> {
-        let steps = (sweep.abs() / TAU * 720.).ceil().clamp(1., 720.) as usize;
+        let steps = (sweep.abs() / TAU * 128.).ceil().clamp(1., 128.) as usize;
         self.curve(steps, |t| {
             let (s, c) = (start + t * sweep).sin_cos();
             center + x * c + y * s
@@ -289,14 +343,24 @@ impl Pen<'_> {
             return Ok(());
         };
         let (mut a, mut bulge) = first;
+        let mut a_t = None;
         for (b, next) in points.chain(closed.then_some(first)) {
             if bulge.abs() < 1e-10 {
-                self.line(a, b)?
+                if a != b {
+                    let at = match a_t {
+                        Some(t) => t,
+                        None => self.transform_point(a)?,
+                    };
+                    let bt = self.transform_point(b)?;
+                    self.emit_segment(at, bt)?;
+                    a_t = Some(bt);
+                }
             } else {
                 // Bulge is tan(signed included angle / 4), including the closing edge.
                 let center = (a + b) * 0.5 + (b - a).perp() * ((1. / bulge - bulge) * 0.25);
                 let x = a - center;
                 self.arc(center, x, x.perp(), 0., 4. * bulge.atan())?;
+                a_t = None;
             }
             (a, bulge) = (b, next);
         }
@@ -400,14 +464,14 @@ impl Pen<'_> {
         {
             return Ok(false);
         }
-        let mut p = vec![DVec3::ZERO; d + 1];
+        let mut p = [DVec3::ZERO; 26];
         for span in d..n {
             if k[span] == k[span + 1] {
                 continue;
             }
-            self.curve(if d == 1 { 1 } else { 64 }, |t| {
+            self.curve(if d == 1 { 1 } else { 24 }, |t| {
                 let u = k[span] + (k[span + 1] - k[span]) * t;
-                for (j, a) in p.iter_mut().enumerate() {
+                for (j, a) in p[..=d].iter_mut().enumerate() {
                     let i = span - d + j;
                     *a = xy(&s.control_points[i]).extend(1.) * w.get(i).copied().unwrap_or(1.)
                 }
@@ -465,7 +529,7 @@ fn nested_array_scales_in_parent_axes_and_inherits_layer() {
     array.common.layer = "CUT".into();
     drawing.add_entity(array);
     // The 3-unit horizontal slot rotates into Y before its parent scales X.
-    let mesh = convert(&drawing, 0, &false.into()).unwrap();
+    let mesh = convert(drawing, 0, &false.into()).unwrap();
     assert_eq!(mesh.components[0].name, "CUT");
     assert_eq!(mesh.info.segments, 3);
     assert_eq!(mesh.info.dimensions, [40., 3., 0.]);
@@ -482,7 +546,7 @@ fn closing_bulge_preserves_signed_semicircle() {
     p.vertices[1].x = 10.;
     p.vertices[1].bulge = -1.;
     drawing.add_entity(Entity::new(E::LwPolyline(p)));
-    let mesh = convert(&drawing, 0, &false.into()).unwrap();
+    let mesh = convert(drawing, 0, &false.into()).unwrap();
     assert_eq!(mesh.info.dimensions, [10., 5., 0.]);
     assert!(mesh.vertices[0].position[1] > 0.);
 }

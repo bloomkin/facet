@@ -144,13 +144,21 @@ impl Mesh {
         check_cancelled(cancelled)?;
         let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
         match extension.to_str() {
-            Some("step" | "stp") => {
-                crate::step::read(File::open(path)?, vertex_capacity, cancelled)
-            }
-            Some("stpz") => crate::step::read_stpz(File::open(path)?, vertex_capacity, cancelled),
-            Some("brep" | "brp") => {
-                crate::step::read_brep(File::open(path)?, vertex_capacity, cancelled)
-            }
+            Some("step" | "stp") => crate::step::read(
+                io::BufReader::with_capacity(64 * 1024, File::open(path)?),
+                vertex_capacity,
+                cancelled,
+            ),
+            Some("stpz") => crate::step::read_stpz(
+                io::BufReader::with_capacity(64 * 1024, File::open(path)?),
+                vertex_capacity,
+                cancelled,
+            ),
+            Some("brep" | "brp") => crate::step::read_brep(
+                io::BufReader::with_capacity(64 * 1024, File::open(path)?),
+                vertex_capacity,
+                cancelled,
+            ),
             Some("sldprt" | "sldasm") => crate::solidworks::read(path, vertex_capacity, cancelled),
             Some("glb" | "gltf") => {
                 crate::gltf::read(path, vertex_capacity, cancelled, dependencies)
@@ -160,7 +168,7 @@ impl Mesh {
             Some("ply") => crate::ply::read(path, vertex_capacity, cancelled),
             Some("dxf") => crate::drawing::read(path, vertex_capacity, cancelled),
             Some("svg") => crate::svg::read(path, vertex_capacity, cancelled),
-            Some("stl") => stl::read(&mut File::open(path)?, cancelled),
+            Some("stl") => stl::read(&mut File::open(path)?, vertex_capacity, cancelled),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Expected a 3MF, BREP, DXF, GLB, glTF, OBJ, PLY, SLDASM, SLDPRT, STEP, STL, STP, STPZ or SVG file",

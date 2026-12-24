@@ -8,6 +8,7 @@ use crate::{
 use base64::Engine;
 use glam::{Affine2, DMat4, DVec3, Vec2, Vec3};
 use gltf::{Node, Primitive, mesh::Mode};
+use rayon::prelude::*;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -28,31 +29,42 @@ pub fn read(
     cancelled: &AtomicBool,
     dependencies: &mut HashSet<PathBuf>,
 ) -> io::Result<Mesh> {
-    let bytes = fs::read(path)?;
-    check_cancelled(cancelled)?;
-    let glb;
-    let (json, blob) = if bytes.starts_with(b"glTF") {
-        glb = gltf::binary::Glb::from_slice(&bytes).map_err(invalid)?;
-        (glb.json.as_ref(), glb.bin.as_deref())
-    } else {
-        (bytes.as_slice(), None)
+    let (builder, components, textures) = {
+        let bytes = fs::read(path)?;
+        check_cancelled(cancelled)?;
+        let glb;
+        let (json, blob) = if bytes.starts_with(b"glTF") {
+            glb = gltf::binary::Glb::from_slice(&bytes).map_err(invalid)?;
+            (glb.json.as_ref(), glb.bin.as_deref())
+        } else {
+            (bytes.as_slice(), None)
+        };
+        let resources = Resources::new(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+            dependencies,
+        );
+        parse(json, blob, resources, capacity, cancelled)?
     };
-    let resources = Resources {
-        directory: path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-        dependencies,
-    };
-    import(json, blob, resources, capacity, cancelled)
+    finish(builder, components, textures, cancelled)
 }
 
 struct Resources<'a> {
     directory: &'a Path,
+    canonical_dir: Option<PathBuf>,
     dependencies: &'a mut HashSet<PathBuf>,
 }
 
-impl Resources<'_> {
+impl<'a> Resources<'a> {
+    fn new(directory: &'a Path, dependencies: &'a mut HashSet<PathBuf>) -> Self {
+        Self {
+            directory,
+            canonical_dir: None,
+            dependencies,
+        }
+    }
+
     fn read(&mut self, uri: &str) -> io::Result<Vec<u8>> {
         if let Some(data) = uri.strip_prefix("data:") {
             let (_, encoded) = data
@@ -82,7 +94,10 @@ impl Resources<'_> {
         if relative.as_os_str().is_empty() || name.contains([':', '\\']) {
             return Err(invalid("Expected a local relative glTF resource"));
         }
-        let path = self.directory.canonicalize()?.join(relative);
+        if self.canonical_dir.is_none() {
+            self.canonical_dir = Some(self.directory.canonicalize()?);
+        }
+        let path = self.canonical_dir.as_ref().unwrap().join(relative);
         // Reject links in every component at open time, including on an atomic replacement.
         let mut file = fs::OpenOptions::new()
             .read(true)
@@ -106,16 +121,46 @@ impl Resources<'_> {
     }
 }
 
+#[cfg(test)]
 fn import(
+    json: &[u8],
+    blob: Option<&[u8]>,
+    resources: Resources,
+    capacity: usize,
+    cancelled: &AtomicBool,
+) -> io::Result<Mesh> {
+    let (builder, components, textures) = parse(json, blob, resources, capacity, cancelled)?;
+    finish(builder, components, textures, cancelled)
+}
+
+fn finish(
+    builder: MeshBuilder,
+    mut components: Vec<Component>,
+    mut textures: Textures,
+    cancelled: &AtomicBool,
+) -> io::Result<Mesh> {
+    let mut mesh = builder.finish(Units::Millimeters, cancelled)?;
+    for part in &mut components {
+        part.update_bounds(&mesh);
+    }
+    mesh.components = components;
+    if !textures.uv.is_empty() {
+        textures.uv.resize(mesh.vertices.len(), [0.; 2]);
+        mesh.textures = textures;
+    }
+    Ok(mesh)
+}
+
+fn parse(
     json: &[u8],
     blob: Option<&[u8]>,
     mut resources: Resources,
     capacity: usize,
     cancelled: &AtomicBool,
-) -> io::Result<Mesh> {
+) -> io::Result<(MeshBuilder, Vec<Component>, Textures)> {
     let root = gltf::json::deserialize::from_slice(json).map_err(invalid)?;
     let file = gltf::Document::from_json(root).map_err(invalid)?;
-    let mut buffers = Vec::new();
+    let mut buffers = Vec::with_capacity(file.buffers().len());
     for buffer in file.buffers() {
         check_cancelled(cancelled)?;
         let bytes = match buffer.source() {
@@ -133,14 +178,125 @@ fn import(
         .default_scene()
         .or_else(|| file.scenes().next())
         .ok_or_else(|| invalid("Missing glTF scene"))?;
+
+    let mut texture_ids = vec![None; file.textures().len()];
+    let mut textures = Textures::default();
+    if file.textures().len() > 0 {
+        type TextureKey = (usize, u32, u32, Option<u32>, Option<u32>);
+        let mut sampler_ids: HashMap<TextureKey, usize> = HashMap::new();
+        let mut texture_specs = Vec::new();
+        let mut image_uses = vec![0usize; file.images().len()];
+        let mut raw_images: Vec<(usize, Cow<'_, [u8]>)> = Vec::new();
+        let mut seen_nodes = vec![false; file.nodes().len()];
+        let mut walk: Vec<_> = scene.nodes().collect();
+        walk.reverse();
+        while let Some(node) = walk.pop() {
+            check_cancelled(cancelled)?;
+            if std::mem::replace(&mut seen_nodes[node.index()], true) {
+                return Err(invalid("Repeated glTF scene node"));
+            }
+            let first = walk.len();
+            walk.extend(node.children());
+            walk[first..].reverse();
+            let Some(mesh) = node.mesh() else {
+                continue;
+            };
+            for primitive in mesh.primitives() {
+                if !matches!(
+                    primitive.mode(),
+                    Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan
+                ) {
+                    continue;
+                }
+                let Some(info) = primitive
+                    .material()
+                    .pbr_metallic_roughness()
+                    .base_color_texture()
+                else {
+                    continue;
+                };
+                let texture = info.texture();
+                if texture_ids[texture.index()].is_some() {
+                    continue;
+                }
+                let source = texture.source();
+                let source_index = source.index();
+                let sampler = texture.sampler();
+                let wrap = [sampler.wrap_s(), sampler.wrap_t()];
+                let mag = sampler.mag_filter();
+                let min = sampler.min_filter();
+                let key = (
+                    source_index,
+                    wrap[0].as_gl_enum(),
+                    wrap[1].as_gl_enum(),
+                    mag.map(|f| f.as_gl_enum()),
+                    min.map(|f| f.as_gl_enum()),
+                );
+                let id = if let Some(&id) = sampler_ids.get(&key) {
+                    id
+                } else {
+                    if image_uses[source_index] == 0 {
+                        let bytes = match source.source() {
+                            gltf::image::Source::View { view, .. } => Cow::Borrowed(
+                                buffers[view.buffer().index()]
+                                    .get(view.offset()..view.offset().saturating_add(view.length()))
+                                    .ok_or_else(|| invalid("Invalid glTF image range"))?,
+                            ),
+                            gltf::image::Source::Uri { uri, .. } => {
+                                Cow::Owned(resources.read(uri)?)
+                            }
+                        };
+                        raw_images.push((source_index, bytes));
+                    }
+                    image_uses[source_index] += 1;
+                    let id = texture_specs.len();
+                    texture_specs.push((source_index, wrap, mag, min));
+                    sampler_ids.insert(key, id);
+                    id
+                };
+                texture_ids[texture.index()] = Some(id);
+            }
+        }
+        let mut decoded: HashMap<usize, image::RgbaImage> = raw_images
+            .into_par_iter()
+            .map(|(index, bytes)| {
+                check_cancelled(cancelled)?;
+                let mut reader = image::ImageReader::new(io::Cursor::new(bytes.as_ref()))
+                    .with_guessed_format()?;
+                let mut limits = image::Limits::default();
+                limits.max_image_width = Some(16384);
+                limits.max_image_height = Some(16384);
+                reader.limits(limits);
+                let pixels = reader.decode().map_err(invalid)?.into_rgba8();
+                Ok((index, pixels))
+            })
+            .collect::<io::Result<HashMap<_, _>>>()?;
+        textures.images.reserve(texture_specs.len());
+        for (source_index, wrap, mag, min) in texture_specs {
+            let remaining = &mut image_uses[source_index];
+            *remaining -= 1;
+            let pixels = if *remaining == 0 {
+                decoded.remove(&source_index).unwrap()
+            } else {
+                decoded[&source_index].clone()
+            };
+            textures.images.push(Texture {
+                pixels,
+                wrap,
+                mag,
+                min,
+            });
+        }
+    }
+    drop(resources);
+
     let mut import = Import {
         buffers,
-        resources,
         cancelled,
         builder: MeshBuilder::with_capacity(capacity)?,
         components: vec![],
-        textures: Textures::default(),
-        loaded: HashMap::new(),
+        textures,
+        texture_ids,
     };
     // glTF uses metres and Y up. Facet uses millimetres and Z up.
     let basis = DMat4::from_cols(
@@ -173,26 +329,16 @@ fn import(
         stack[first..].reverse();
         import.node(node, world, name, path)?;
     }
-    let mut mesh = import.builder.finish(Units::Millimeters, cancelled)?;
-    for part in &mut import.components {
-        part.update_bounds(&mesh);
-    }
-    mesh.components = import.components;
-    if !import.textures.uv.is_empty() {
-        import.textures.uv.resize(mesh.vertices.len(), [0.; 2]);
-        mesh.textures = import.textures;
-    }
-    Ok(mesh)
+    Ok((import.builder, import.components, import.textures))
 }
 
 struct Import<'a> {
     buffers: Vec<Cow<'a, [u8]>>,
-    resources: Resources<'a>,
     cancelled: &'a AtomicBool,
     builder: MeshBuilder,
     components: Vec<Component>,
     textures: Textures,
-    loaded: HashMap<usize, usize>,
+    texture_ids: Vec<Option<usize>>,
 }
 
 impl Import<'_> {
@@ -215,8 +361,7 @@ impl Import<'_> {
             let info = pbr.base_color_texture();
             let texture = info
                 .as_ref()
-                .map(|i| self.texture(i.texture()))
-                .transpose()?;
+                .map(|i| self.texture_ids[i.texture().index()].expect("preloaded texture"));
             let first = self.builder.indices.len() as u32;
             self.primitive(primitive, world, info)?;
             let end = self.builder.indices.len() as u32;
@@ -249,39 +394,6 @@ impl Import<'_> {
             });
         }
         Ok(())
-    }
-
-    fn texture(&mut self, texture: gltf::Texture) -> io::Result<usize> {
-        if let Some(&id) = self.loaded.get(&texture.index()) {
-            return Ok(id);
-        }
-        check_cancelled(self.cancelled)?;
-        let decoded;
-        let bytes = match texture.source().source() {
-            gltf::image::Source::View { view, .. } => self.buffers[view.buffer().index()]
-                .get(view.offset()..view.offset().saturating_add(view.length()))
-                .ok_or_else(|| invalid("Invalid glTF image range"))?,
-            gltf::image::Source::Uri { uri, .. } => {
-                decoded = self.resources.read(uri)?;
-                &decoded
-            }
-        };
-        let mut reader = image::ImageReader::new(io::Cursor::new(bytes)).with_guessed_format()?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(16384);
-        limits.max_image_height = Some(16384);
-        reader.limits(limits);
-        let pixels = reader.decode().map_err(invalid)?.into_rgba8();
-        let sampler = texture.sampler();
-        let id = self.textures.images.len();
-        self.textures.images.push(Texture {
-            pixels,
-            wrap: [sampler.wrap_s(), sampler.wrap_t()],
-            mag: sampler.mag_filter(),
-            min: sampler.min_filter(),
-        });
-        self.loaded.insert(texture.index(), id);
-        Ok(id)
     }
 
     fn primitive(
@@ -380,9 +492,12 @@ impl Import<'_> {
                 return Err(invalid("glTF index out of bounds"));
             }
             let [a, b, c] = ids.map(|id| points[id]);
-            let Some(face) = (b - a).cross(c - a).try_normalize() else {
+            let cross = (b - a).cross(c - a);
+            let len_sq = cross.length_squared();
+            if !(len_sq > 0.0 && len_sq.is_finite()) {
                 continue;
-            };
+            }
+            let mut face = None;
             for id in ids {
                 let mut index = remap[id];
                 if index == u32::MAX {
@@ -390,12 +505,18 @@ impl Import<'_> {
                         .as_ref()
                         .map(|n| n[id])
                         .filter(|n| *n != DVec3::ZERO);
+                    let packed_normal = match normal {
+                        Some(n) => pack_normal(n),
+                        None => {
+                            *face.get_or_insert_with(|| pack_normal(cross * len_sq.sqrt().recip()))
+                        }
+                    };
                     let color = colors
                         .as_ref()
                         .map_or(factor, |c| factor * Vec3::from(c[id]));
                     index = self.builder.vertex(
                         points[id],
-                        pack_normal(normal.unwrap_or(face)),
+                        packed_normal,
                         pack_color(Some(color.to_array())),
                     )?;
                     if normal.is_some() {
@@ -444,10 +565,7 @@ fn mirrored_instances_keep_winding_uvs_and_material_ranges() {
     let mesh = import(
         json.as_bytes(),
         Some(bytemuck::cast_slice(&data)),
-        Resources {
-            directory: Path::new("."),
-            dependencies: &mut HashSet::new(),
-        },
+        Resources::new(Path::new("."), &mut HashSet::new()),
         0,
         &false.into(),
     )
@@ -469,10 +587,7 @@ fn resources_stay_inside_the_model_folder_and_track_missing_files() -> io::Resul
     fs::write(dir.join("data/a b.bin"), b"abc")?;
     std::os::unix::fs::symlink(dir.join("data"), dir.join("link"))?;
     let mut dependencies = HashSet::new();
-    let mut resources = Resources {
-        directory: &dir,
-        dependencies: &mut dependencies,
-    };
+    let mut resources = Resources::new(&dir, &mut dependencies);
     assert_eq!(resources.read("./data/a%20b.bin")?, b"abc");
     assert_eq!(
         resources.read("data:application/octet-stream;base64,YWJj")?,

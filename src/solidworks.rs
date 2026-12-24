@@ -38,12 +38,13 @@ pub fn read(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::
     let mut builder = MeshBuilder::with_capacity(vertex_capacity)?;
     let mut outlines = Vec::new();
     let mut components = Vec::new();
+    let mut remap = Vec::new();
     let mut instance = None;
     for mesh in scene.meshes {
         check_cancelled(cancelled)?;
         let index = builder.indices.len() as u32;
         let vertex = builder.vertices.len() as u32;
-        append(&mut builder, &mesh, &mut outlines)?;
+        append(&mut builder, &mut remap, &mesh, &mut outlines)?;
         let part = if instance != Some(mesh.instance) {
             instance = Some(mesh.instance);
             let mut details = mesh.props;
@@ -76,6 +77,7 @@ pub fn read(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::
             part.details.push(("Appearance material".into(), material));
         }
     }
+    drop(remap);
     let mut model = builder.finish(Units::Millimeters, cancelled)?;
     for part in &mut components {
         part.update_bounds(&model);
@@ -88,6 +90,7 @@ pub fn read(path: &Path, vertex_capacity: usize, cancelled: &AtomicBool) -> io::
 
 fn append(
     builder: &mut MeshBuilder,
+    remap: &mut Vec<u32>,
     mesh: &sldw_read::model::Mesh,
     outlines: &mut Vec<u32>,
 ) -> io::Result<()> {
@@ -97,7 +100,8 @@ fn append(
     let color = pack_color(Some(mesh.color.map(rune::color::extended_srgb_decode)));
     let positions = mesh.positions.as_chunks::<3>().0;
     let normals = mesh.normals.as_chunks::<3>().0;
-    let mut remap = vec![u32::MAX; positions.len()];
+    remap.clear();
+    remap.resize(positions.len(), u32::MAX);
     let mut faces = mesh.face_starts.iter().copied().peekable();
     for (index, &triangle) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
         if faces.next_if_eq(&index).is_some() {
@@ -157,9 +161,10 @@ fn places_and_picks_indexed_solidworks_faces_in_millimeters() {
         color: [0.5, 0., 1.],
         ..Default::default()
     };
-    append(&mut builder, &part, &mut Vec::new()).unwrap();
+    let mut remap = Vec::new();
+    append(&mut builder, &mut remap, &part, &mut Vec::new()).unwrap();
     part.transform[3] = 3.;
-    append(&mut builder, &part, &mut Vec::new()).unwrap();
+    append(&mut builder, &mut remap, &part, &mut Vec::new()).unwrap();
     let mesh = builder
         .finish(Units::Millimeters, &AtomicBool::new(false))
         .unwrap();

@@ -110,6 +110,7 @@ fn tessellate(
     let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     check_cancelled(cancelled)?;
     let mut builder = MeshBuilder::with_capacity(vertex_capacity)?;
+    let mut remap = Vec::new();
     let mesh = |solid: &Solid| {
         check_cancelled(cancelled)?;
         let mut mesh = Solid::mesh([solid], Default::default()).map_err(invalid)?;
@@ -117,16 +118,16 @@ fn tessellate(
         mesh.edges = Vec::new();
         Ok(mesh)
     };
-    let mut pack = |batch: Vec<io::Result<cadrum::Mesh>>| -> io::Result<()> {
-        for item in batch {
-            check_cancelled(cancelled)?;
-            append(&mut builder, item?)?;
-        }
-        Ok(())
-    };
     if let [solid] = solids.as_slice() {
-        append(&mut builder, mesh(solid)?)?;
+        append(&mut builder, &mut remap, mesh(solid)?)?;
     } else {
+        let mut pack = |batch: Vec<io::Result<cadrum::Mesh>>| -> io::Result<()> {
+            for item in batch {
+                check_cancelled(cancelled)?;
+                append(&mut builder, &mut remap, item?)?;
+            }
+            Ok(())
+        };
         let mut solids = solids.into_iter();
         let mut pending = Vec::new();
         while solids.len() > 0 {
@@ -152,21 +153,25 @@ fn tessellate(
         }
         pack(pending)?;
     }
+    drop(remap);
     builder.finish(Units::Millimeters, cancelled)
 }
 
 // Keep placed solids' face ranges independent even if their face IDs match.
-fn append(builder: &mut MeshBuilder, mesh: cadrum::Mesh) -> io::Result<()> {
+fn append(builder: &mut MeshBuilder, remap: &mut Vec<u32>, mesh: cadrum::Mesh) -> io::Result<()> {
     // Cadrum emits disjoint vertex ranges per face. Preserve those seams, but
     // reuse each referenced vertex across the triangles within the same face.
-    let mut remap = vec![u32::MAX; mesh.vertices.len()];
+    remap.clear();
+    remap.resize(mesh.vertices.len(), u32::MAX);
     let mut color = pack_color(None);
     let mut previous = None;
     for (&indices, &face) in mesh.indices.as_chunks::<3>().0.iter().zip(&mesh.face_ids) {
         let [a, b, c] = indices.map(|i| mesh.vertices[i]);
-        let Some(flat) = (b - a).cross(c - a).try_normalize() else {
+        let cross = (b - a).cross(c - a);
+        let len_sq = cross.length_squared();
+        if !(len_sq > 0.0 && len_sq.is_finite()) {
             continue;
-        };
+        }
         if previous != Some(face) {
             builder.begin_face();
             previous = Some(face);
@@ -176,12 +181,13 @@ fn append(builder: &mut MeshBuilder, mesh: cadrum::Mesh) -> io::Result<()> {
                     .map(|c| [c.r, c.g, c.b].map(rune::color::extended_srgb_decode)),
             );
         }
+        let mut flat = None;
         for i in indices {
             let mut id = remap[i];
             if id == u32::MAX {
                 let normal = mesh.normals[i].try_normalize();
-                id =
-                    builder.vertex(mesh.vertices[i], pack_normal(normal.unwrap_or(flat)), color)?;
+                let dir = normal.unwrap_or_else(|| *flat.get_or_insert_with(|| cross / len_sq.sqrt()));
+                id = builder.vertex(mesh.vertices[i], pack_normal(dir), color)?;
                 // A missing surface normal requires a triangle-specific normal.
                 if normal.is_some() {
                     remap[i] = id;

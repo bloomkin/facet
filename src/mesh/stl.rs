@@ -2,7 +2,11 @@ use super::{Mesh, MeshBuilder, Units, check_cancelled};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::sync::atomic::AtomicBool;
 
-pub(super) fn read(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> io::Result<Mesh> {
+pub(super) fn read(
+    input: &mut (impl Read + Seek),
+    vertex_capacity: usize,
+    cancelled: &AtomicBool,
+) -> io::Result<Mesh> {
     let length = input.seek(SeekFrom::End(0))?;
     input.rewind()?;
     // Binary STL headers can also start with "solid". Match the record count first.
@@ -22,7 +26,13 @@ pub(super) fn read(input: &mut (impl Read + Seek), cancelled: &AtomicBool) -> io
         }
         input.rewind()?;
     }
-    ascii(BufReader::new(input), cancelled)
+    let estimated = if vertex_capacity > 0 {
+        vertex_capacity
+    } else {
+        // An ASCII STL facet is ~150-220 bytes; pre-size to avoid mmap doubling copies.
+        ((length / 180) as usize).saturating_mul(3)
+    };
+    ascii(BufReader::with_capacity(64 * 1024, input), estimated, cancelled)
 }
 
 fn binary(mut input: impl Read, mut count: usize, cancelled: &AtomicBool) -> io::Result<Mesh> {
@@ -85,12 +95,15 @@ fn vector(mut words: std::str::SplitAsciiWhitespace<'_>) -> io::Result<[f64; 3]>
     Ok(point)
 }
 
-fn ascii(mut input: impl BufRead, cancelled: &AtomicBool) -> io::Result<Mesh> {
+fn ascii(mut input: impl BufRead, capacity: usize, cancelled: &AtomicBool) -> io::Result<Mesh> {
     let mut buf = String::new();
     let mut in_solid = false;
-    let mut builder = MeshBuilder::with_capacity(0)?;
+    let mut builder = MeshBuilder::with_capacity(capacity)?;
+    let mut facets = 0usize;
     loop {
-        check_cancelled(cancelled)?;
+        if facets & 1023 == 0 {
+            check_cancelled(cancelled)?;
+        }
         let mut header = line(&mut input, &mut buf)?;
         match header.next() {
             None if !in_solid => break,
@@ -103,7 +116,14 @@ fn ascii(mut input: impl BufRead, cancelled: &AtomicBool) -> io::Result<Mesh> {
                 continue;
             }
             Some("facet") if in_solid && header.next() == Some("normal") => {
-                vector(header)?;
+                // Skip parsing the discarded facet normal; builder.triangle recomputes it.
+                if header.next().is_none()
+                    || header.next().is_none()
+                    || header.next().is_none()
+                    || header.next().is_some()
+                {
+                    return Err(invalid());
+                }
             }
             _ => return Err(invalid()),
         }
@@ -124,6 +144,7 @@ fn ascii(mut input: impl BufRead, cancelled: &AtomicBool) -> io::Result<Mesh> {
             return Err(invalid());
         }
         builder.triangle(points)?;
+        facets += 1;
     }
     builder.finish(Units::Unspecified, cancelled)
 }
@@ -134,7 +155,7 @@ mod tests {
 
     #[test]
     fn rejects_incomplete_and_nonfinite_models_before_reloading() {
-        let parse = |bytes: &[u8]| read(&mut io::Cursor::new(bytes), &AtomicBool::new(false));
+        let parse = |bytes: &[u8]| read(&mut io::Cursor::new(bytes), 0, &AtomicBool::new(false));
         let mut bytes = vec![0; 84];
         bytes[..6].copy_from_slice(b"solid ");
         bytes[80..].copy_from_slice(&1u32.to_le_bytes());

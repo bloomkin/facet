@@ -39,12 +39,14 @@ impl Materials {
             if mip_level_count > 1 {
                 usage |= gpu::TextureUsages::RENDER_ATTACHMENT;
             }
-            let desc = metal::texture(
-                image.pixels.dimensions(),
-                gpu::TextureFormat::Rgba8UnormSrgb,
+            let desc = gpu::TextureDescriptor {
                 mip_level_count,
-                usage,
-            );
+                ..metal::texture(
+                    image.pixels.dimensions(),
+                    gpu::TextureFormat::Rgba8UnormSrgb,
+                    usage,
+                )
+            };
             let texture = device.create_texture(&desc);
             queue.write_texture(
                 texture.as_image_copy(),

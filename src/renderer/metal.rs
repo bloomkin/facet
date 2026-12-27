@@ -34,7 +34,10 @@ pub(super) fn attachment(device: &gpu::Device, size: (u32, u32), format: F) -> g
         .raw_metal_device()
         .new_texture_with_descriptor(&descriptor)
         .expect("Create memoryless Metal attachment");
-    let desc = texture(size, format, SAMPLES, Usage::RENDER_ATTACHMENT);
+    let desc = gpu::TextureDescriptor {
+        sample_count: SAMPLES,
+        ..texture(size, format, Usage::RENDER_ATTACHMENT)
+    };
     device
         .texture_from_metal(raw, &desc, Arc::new(()))
         .create_view(&Default::default())
@@ -99,7 +102,7 @@ pub(super) fn vertices(
         Retained::from_retained(ptr)?
     };
     let size = (width as u32, height as u32);
-    let desc = texture(size, F::Rgba32Uint, 1, Usage::TEXTURE_BINDING);
+    let desc = texture(size, F::Rgba32Uint, Usage::TEXTURE_BINDING);
     Some(
         device
             .texture_from_metal(raw, &desc, vertices.clone())
@@ -110,7 +113,6 @@ pub(super) fn vertices(
 pub(super) fn texture(
     (width, height): (u32, u32),
     format: F,
-    sample_count: u32,
     usage: Usage,
 ) -> gpu::TextureDescriptor<'static> {
     gpu::TextureDescriptor {
@@ -121,7 +123,7 @@ pub(super) fn texture(
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
-        sample_count,
+        sample_count: 1,
         dimension: gpu::TextureDimension::D2,
         format,
         usage,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.9 — 2026-12-27
+
 ### Fixed
 
 - Fixed a crash when opening models with textures that use mipmaps.
